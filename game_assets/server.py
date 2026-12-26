@@ -1219,7 +1219,7 @@ def _placed(project, asset_id, slot, format, resolution, replace, option, why, m
 def asset_lod(project: Project, slot: Slot,
               ratio: Annotated[float, Field(gt=0, lt=1, description="Target fraction of triangles to keep; the error limit may leave more.")] = 0.5,
               option: Option = "") -> str:
-    """Make or regenerate one lower-detail GLB beside a placed static placeholder using the optional glTF Transform CLI.
+    """Make or regenerate one lower-detail GLB beside a static GLB placeholder or final model using the optional glTF Transform CLI.
     Writes the derivative and its manifest entry, never the original or its credits. Does not go online.
     The game can load this file for the distant view; this tool does not change game code."""
     rel, before, after, credit = games.make_lod(games.root_of(project), f"{option}/{slot}" if option else slot, ratio)

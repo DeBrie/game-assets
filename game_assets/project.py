@@ -855,7 +855,11 @@ def _model_copy(root, slot, kind, suffix, build):
     """Build from the original, even when the slot already has other optional copies."""
     data = load(root)
     entry = data["assets"].get(slot)
-    if not entry or entry["status"] != "placeholder" or not entry.get("license_check"):
+    if kind == "lod" and entry and entry["status"] == "final":
+        # Final art carries the attribution supplied to asset_finalize instead of a source check.
+        if not all(entry.get(key, "").strip() for key in ("author", "license", "source")):
+            raise AssetError(f"Slot {slot} needs an author, license and source for its final art.")
+    elif not entry or entry["status"] != "placeholder" or not entry.get("license_check"):
         raise AssetError(f"Slot {slot} does not hold a license-checked placeholder.")
     originals = original_files(entry)
     if entry["kind"] != "model" or entry.get("animation") or len(originals) != 1 or not originals[0].endswith(".glb"):
@@ -890,7 +894,7 @@ def _model_copy(root, slot, kind, suffix, build):
 
 
 def make_lod(root, slot, ratio=0.5):
-    """Make one lower-detail copy of a license-checked placeholder."""
+    """Make a lower-detail copy of a placed placeholder or final model."""
     def build(data):
         result, before, after = lod.simplify(data, ratio)
         return result, {"ratio": ratio, "original_triangles": before, "triangles": after, "modified": "Mesh simplified"}

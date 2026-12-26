@@ -3102,6 +3102,50 @@ def test_lod_manifest_and_slot_lifecycle(game, lod_model, monkeypatch, tmp_path)
     assert second in project.remove(game, "second") and project.audit(game)[1] == []
 
 
+def test_lod_uses_final_art_and_keeps_its_provenance(game, lod_model, monkeypatch, tmp_path):
+    asset, original = lod_model
+    [base], *_ = project.place(game, asset, "mesh")
+    art = tmp_path / "final.glb"
+    final = _lod_grid(12)
+    art.write_bytes(final)
+    project.finalize(game, "mesh", str(art), "Sam", "owned", "made here")
+    credits = (game / project.CREDITS).read_bytes()
+    entry = project.load(game)["assets"]["mesh"]
+
+    def simplify(data, ratio):
+        assert data == final and data != original
+        return _lod_grid(6), 288, 72
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    low, *_ = project.make_lod(game, "mesh")
+    assert art.read_bytes() == (game / base).read_bytes() == final
+    assert (game / project.CREDITS).read_bytes() == credits
+    after = project.load(game)["assets"]["mesh"]
+    assert all(after[k] == entry[k] for k in entry if k != "files")
+    assert after["status"] == "final" and project.audit(game)[1] == []
+    with pytest.raises(AssetError, match="license-checked placeholder"):
+        project.make_atlas(game, "mesh")
+    (game / low).unlink()
+    assert "asset_lod" in project.restore(game)[1]["mesh"]
+    project.make_lod(game, "mesh")
+    art.write_bytes(original)
+    project.finalize(game, "mesh", str(art), "Sam", "owned", "new export")
+    assert not (game / low).exists() and "lod" not in project.load(game)["assets"]["mesh"]
+
+
+@pytest.mark.parametrize("status,missing", [("placeholder", "license_check"), ("final", "license"),
+                                             ("final", "author"), ("final", "source")])
+def test_lod_requires_the_right_provenance_for_each_status(game, lod_model, status, missing):
+    project.place(game, lod_model[0], "mesh")
+    data = project.load(game)
+    entry = data["assets"]["mesh"]
+    entry["status"] = status
+    del entry[missing]
+    project._save_manifest(game, data)
+    with pytest.raises(AssetError, match="license"):
+        project.make_lod(game, "mesh")
+
+
 def test_lod_restore_keeps_the_original_independent(game, lod_model, monkeypatch):
     asset, original = lod_model
     [base], *_ = project.place(game, asset, "mesh")

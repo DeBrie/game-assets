@@ -179,12 +179,13 @@ A file is written only when it is the same as the one that was placed. Files tha
 
 Install the optional [glTF Transform CLI](https://gltf-transform.dev/cli) with `npm install --global @gltf-transform/cli`
 and make sure `gltf-transform` is on the MCP server's PATH. Then ask your agent for a lighter copy of a model, or call `asset_lod(project=..., slot="tree-oak", ratio=0.5)`
-on an existing, license-checked static GLB placeholder. This generates one `tree-oak.lod1.glb` beside `tree-oak.glb`.
+on a static GLB placeholder or a final model recorded by `asset_finalize`. This generates one `tree-oak.lod1.glb` beside `tree-oak.glb`.
 Keep using the original up close and load the simplified file farther away. No decoder or engine changes are added.
 
 The error limit can leave more triangles than the requested ratio. The tool reports the actual
 count and writes nothing if it cannot simplify the mesh. Rigging, animation, morph targets and external data are unsupported.
-The derivative is audited with the original's license record and is removed when the slot is replaced, finalized or removed.
+The copy shares the original's license record. Replacing, finalizing or removing a slot removes its old copy.
+After finalizing, run `asset_lod` again to simplify the new model. The tool leaves your source file and credits alone.
 If the copy goes missing, run `asset_lod` again after restoring the original.
 Keep the original attribution where required, and note the mesh simplification when distributing that derivative.
 

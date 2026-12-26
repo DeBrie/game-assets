@@ -3322,6 +3322,168 @@ def test_lod_comparison_failure_keeps_the_copy(game, lod_model, monkeypatch, rea
     assert (game / "public/assets/models/mesh.lod1.glb").read_bytes() == low and project.audit(game)[1] == []
 
 
+_TRANSFORM = "KHR_texture_transform"
+
+
+def _transformed_grid(n=16, *, required=False, override=False):
+    doc, blob = glb.split(_lod_grid(n))
+    doc["extensionsUsed"] = [_TRANSFORM]
+    if required:
+        doc["extensionsRequired"] = [_TRANSFORM]
+    transform = {"offset": [0.125, 0.25], "rotation": 0.2, "scale": [0.5, 0.375]}
+    if override:
+        transform["texCoord"] = 1
+    for i in range(2 if override else 1):
+        uv = b"".join(struct.pack("<ff", (n - x if i else x) / n, y / n) for y in range(n + 1) for x in range(n + 1))
+        doc["meshes"][0]["primitives"][0]["attributes"][f"TEXCOORD_{i}"] = len(doc["accessors"])
+        doc["accessors"].append({"bufferView": len(doc["bufferViews"]), "componentType": 5126, "type": "VEC2", "count": (n + 1)**2})
+        doc["bufferViews"].append({"buffer": 0, "target": 34962, "byteOffset": len(blob), "byteLength": len(uv)})
+        blob += uv
+    doc["buffers"] = [{"uri": "grid.bin", "byteLength": len(blob)}]
+    doc["images"] = [{"uri": "paint.png"}]
+    doc["textures"] = [{"source": 0}]
+    doc["materials"][0]["pbrMetallicRoughness"] = {"baseColorTexture": {"index": 0, "extensions": {_TRANSFORM: transform}}}
+    paint = Image.new("RGB", (8, 8), "blue")
+    paint.paste("orange", (0, 0, 3, 5))
+    return glb.pack(json.dumps(doc).encode(), {"paint.png": png_of(paint), "grid.bin": blob}.__getitem__)
+
+
+def _return_lod(monkeypatch, result):
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+    monkeypatch.setattr(lod.subprocess, "run", lambda command, **kwargs: Path(command[3]).write_bytes(result))
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_lod_keeps_transform_when_materials_are_renumbered(monkeypatch, required):
+    original = _transformed_grid(required=required, override=True)
+    doc, blob = glb.split(_transformed_grid(8, required=required, override=True))
+    doc["materials"].insert(0, {})
+    doc["meshes"][0]["primitives"][0]["material"] = 1
+    doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = 0  # implicit default in original
+    result = glb.rebuilt(doc, blob)
+    _return_lod(monkeypatch, result)
+    assert lod.simplify(original, 0.5) == (result, 512, 128)
+    with pytest.raises(AssetError, match="extensions"):
+        atlas.pack(original)
+
+
+def test_lod_accepts_omitted_defaults_and_an_override_of_zero(monkeypatch):
+    def model(n, explicit):
+        doc, blob = glb.split(_transformed_grid(n, override=True))
+        info = doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]
+        info["texCoord"] = 1
+        transform = {"texCoord": 0}
+        if explicit:
+            transform.update(offset=[0, 0], rotation=0, scale=[1, 1])
+        info["extensions"][_TRANSFORM] = transform
+        return glb.rebuilt(doc, blob)
+
+    _return_lod(monkeypatch, model(8, False))
+    assert lod.simplify(model(16, True), 0.5)[1:] == (512, 128)
+
+
+@pytest.mark.parametrize("invalid", ["undeclared", "size", "coordinate", "texture", "offset"])
+def test_lod_checks_transformed_inputs_before_running_cli(monkeypatch, invalid):
+    doc, blob = glb.split(_transformed_grid(override=True))
+    info = doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]
+    if invalid == "undeclared":
+        del doc["extensionsUsed"]
+    elif invalid == "size":
+        doc["accessors"][-1]["count"] -= 1
+    elif invalid == "coordinate":
+        info["extensions"][_TRANSFORM]["texCoord"] = -1
+    elif invalid == "texture":
+        del info["index"]
+    else:
+        info["extensions"][_TRANSFORM]["offset"] = [0]
+    monkeypatch.setattr(lod, "_command", lambda: pytest.fail("Invalid input reached the CLI"))
+    with pytest.raises(AssetError, match=_TRANSFORM):
+        lod.simplify(glb.rebuilt(doc, blob), 0.5)
+
+
+@pytest.mark.parametrize("change", ["offset", "rotation", "scale", "override", "fallback", "missing_uv", "required", "removed"])
+def test_lod_rejects_changed_texture_placement(monkeypatch, change):
+    original = _transformed_grid(required=True, override=True)
+    doc, blob = glb.split(_transformed_grid(8, required=True, override=True))
+    info = doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]
+    transform = info["extensions"][_TRANSFORM]
+    if change == "fallback":
+        info["texCoord"] = 1  # effective set unchanged, fallback lost
+    elif change == "override":
+        del transform["texCoord"]
+    elif change == "missing_uv":
+        del doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_1"]
+    elif change == "required":
+        del doc["extensionsRequired"]
+    elif change == "removed":
+        del info["extensions"], doc["extensionsRequired"], doc["extensionsUsed"]
+    else:
+        del transform[change]
+    _return_lod(monkeypatch, glb.rebuilt(doc, blob))
+    with pytest.raises(AssetError, match=_TRANSFORM):
+        lod.simplify(original, 0.5)
+
+
+@pytest.mark.parametrize("slot", ["metallicRoughnessTexture", "normalTexture", "occlusionTexture", "emissiveTexture"])
+def test_lod_checks_transforms_on_each_map_and_primitive(monkeypatch, slot):
+    def model(n, swap):
+        doc, blob = glb.split(_transformed_grid(n))
+        parts = doc["meshes"][0]["primitives"]
+        parts.append(parts[0] | {"material": 1})
+        mat = json.loads(json.dumps(doc["materials"][0]))
+        doc["materials"].append(mat)
+        owner = mat["pbrMetallicRoughness"] if slot == "metallicRoughnessTexture" else mat
+        owner[slot] = {"index": 0, "extensions": {_TRANSFORM: {"scale": [0.25, 0.75]}}}
+        if swap:
+            parts[0]["material"], parts[1]["material"] = 1, 0
+        return glb.rebuilt(doc, blob)
+
+    _return_lod(monkeypatch, model(8, True))
+    with pytest.raises(AssetError, match=_TRANSFORM):
+        lod.simplify(model(16, False), 0.5)
+
+
+@pytest.mark.parametrize("other", ["KHR_draco_mesh_compression", "KHR_materials_unlit"])
+def test_lod_transform_does_not_relax_other_extension_checks(monkeypatch, other):
+    doc, blob = glb.split(_transformed_grid(required=True))
+    doc["extensionsUsed"].append(other)
+    if other == "KHR_materials_unlit":
+        doc["extensionsRequired"].append(other)
+    monkeypatch.setattr(lod, "_command", lambda: pytest.fail("Unsupported input reached the CLI"))
+    with pytest.raises(AssetError, match="extensions"):
+        lod.simplify(glb.rebuilt(doc, blob), 0.5)
+
+
+def test_lod_dropped_transform_preserves_previous_copy_and_records(game, library, monkeypatch):
+    original = _transformed_grid()
+    library("uv-test", {"LICENSE": "CC0", "painted.glb": original})
+    [asset] = sources.SOURCES["library"].search("painted", "model")
+    [base], *_ = project.place(game, asset.id, "painted")
+    _return_lod(monkeypatch, _transformed_grid(8))
+    low, *_ = project.make_lod(game, "painted")
+    assert (game / base).read_bytes() == original and (game / low).exists()
+    previous = {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
+    doc, blob = glb.split(_transformed_grid(4))
+    del doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["extensions"]
+    _return_lod(monkeypatch, glb.rebuilt(doc, blob))
+    with pytest.raises(AssetError, match=_TRANSFORM):
+        project.make_lod(game, "painted", 0.25)
+    assert previous == {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
+
+
+@pytest.mark.skipif(not shutil.which("gltf-transform"), reason="optional glTF Transform CLI is not on PATH")
+@pytest.mark.parametrize("required,override", [(False, False), (True, True)])
+def test_lod_with_real_texture_transform(required, override):
+    original = _transformed_grid(required=required, override=override)
+    result, before, after = lod.simplify(original, 0.5)
+    assert 0 < after < before == 512
+    doc = glb.document(result)
+    assert (_TRANSFORM in doc.get("extensionsRequired", [])) == required
+    pbr = doc["materials"][0]["pbrMetallicRoughness"]
+    expected = glb.document(original)["materials"][0]["pbrMetallicRoughness"]
+    assert pbr["baseColorTexture"]["extensions"] == expected["baseColorTexture"]["extensions"]
+
+
 def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):
     def missing():
         raise AssetError("optional CLI missing")

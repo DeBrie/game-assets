@@ -74,6 +74,34 @@ def _render_models(todo, behind=False):
     return failed
 
 
+def lod_comparison(original, simplified, before, after):
+    """Render the exact GLBs from one simplification with the same camera. Keep no preview files."""
+    exe = convert.blender()
+    if not exe:
+        raise AssetError("Blender was not found on this computer.")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp).resolve()
+        jobs = []
+        for name, data in (("original", original), ("lod", simplified)):
+            model = folder / f"{name}.glb"
+            model.write_bytes(data)
+            jobs.append({"model": str(model), "out": str(model.with_suffix(".png")), "match_previous": name == "lod"})
+        why = convert.run(exe, "blender_render.py", jobs, tmp)
+        sheet = Image.new("RGB", (CELL * 2, CELL + LABEL), "#24272d")
+        draw, font = ImageDraw.Draw(sheet), ImageFont.load_default(15)
+        for i, (job, label, count) in enumerate(zip(jobs, ("Original", "LOD"), (before, after), strict=True)):
+            if not Path(job["out"]).is_file():
+                raise AssetError(f"Blender could not render the {label.lower()} ({why}).")
+            with Image.open(job["out"]) as image:
+                tile = image.convert("RGBA")
+                if not tile.getbbox():
+                    raise AssetError(f"Blender returned an empty picture for the {label.lower()}.")
+                sheet.paste(tile, (i * CELL, 0), tile)
+            draw.text((i * CELL + 12, CELL + 6), f"{label}   {count:,} triangles", fill="white", font=font)
+        draw.line((CELL, 0, CELL, sheet.height), fill="#606570")
+        return _png(sheet)
+
+
 def _fit(im, cell=CELL):
     """Scales into a cell. Small pixel art grows by whole steps so its pixels stay square."""
     if max(im.size) * 2 <= cell:

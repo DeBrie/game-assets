@@ -190,6 +190,11 @@ In web games, `asset-paths.json` keeps `"tree-oak": ["models/tree-oak.glb"]` and
 `"tree-oak.lod1": ["models/tree-oak.lod1.glb"]`. For a style option, read that option's list.
 Use the original when the extra key is absent. The game decides when to switch.
 
+With Blender installed, pass `compare=True` to see the original and simplified models side by side,
+with their triangle counts. Both use the same camera and scale. Look for changes to the silhouette or
+missing parts before switching. This picture is returned in the reply. If Blender is missing or cannot
+render the pair, you still get the simplified GLB.
+
 The error limit can leave more triangles than the requested ratio. The tool reports the actual
 count and writes nothing if it cannot simplify the mesh. Rigging, animation, morph targets and external data are unsupported.
 The copy shares the original's license record. Replacing, finalizing or removing a slot removes its old copy.
@@ -304,7 +309,7 @@ Search everything or one site, turn models around, see surfaces in 3D, stand ins
 **Do you make art yourself?** It can be in this list: see [the guide for artists](https://github.com/Rare-Works/game-assets/blob/main/docs/artists.md).
 
 ## What it runs, fetches and writes
-- It runs on your computer, and starts Blender only to draw a model that has no picture, to draw one from behind, or to turn one into GLB. If you installed glTF Transform, it starts that to make a [lower-detail copy](#optional-lower-detail-models).
+- It runs on your computer, and starts Blender only to draw a model that has no picture, to draw one from behind, to compare a model with its LOD, or to turn one into GLB. If you installed glTF Transform, it starts that to make a [lower-detail copy](#optional-lower-detail-models).
 - It sends your search words to Poly Haven, ambientCG, Poly Pizza, the Smithsonian, the Cleveland Museum of Art, 3dassets.dev, Spritefetch, Free Game 3D Assets, Polyfork, Icosa Gallery, Sketchfab (when you saved a token), the Metropolitan Museum of Art and GitHub (`source_find`), and downloads lists, pictures and files from the sources above. Once a day it asks PyPI for its own newest version ([you can turn that off](#staying-up-to-date)). Nothing else leaves your computer: no tracking, no project files, no accounts. What your agent sees goes to the AI service you use it with, as always.
 - It writes to the asset folder and the two record files in your game, and to `~/.game-assets`.
 

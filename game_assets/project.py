@@ -903,10 +903,12 @@ def _model_copy(root, slot, kind, suffix, build):
     return rel, details, entry.get("credit", "")
 
 
-def make_lod(root, slot, ratio=0.5):
+def make_lod(root, slot, ratio=0.5, *, models=None):
     """Make a lower-detail copy of a placed placeholder or final model."""
     def build(data):
         result, before, after = lod.simplify(data, ratio)
+        if models is not None:  # render these bytes after the project lock is released
+            models.extend((data, result))
         return result, {"ratio": ratio, "original_triangles": before, "triangles": after, "modified": "Mesh simplified"}
 
     rel, details, credit = _model_copy(root, slot, "lod", ".lod1.glb", build)

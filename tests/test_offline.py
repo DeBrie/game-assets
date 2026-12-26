@@ -3272,6 +3272,56 @@ def test_light_model_with_no_gain_keeps_the_existing_copy(game, lod_model, monke
     assert (game / low).read_bytes() == previous
 
 
+def test_lod_comparison_is_optional_and_uses_the_exported_models(game, lod_model, monkeypatch):
+    asset, original = lod_model
+    project.place(game, asset, "mesh")
+    low = _lod_grid(4)
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (low, 128, 32))
+    monkeypatch.setattr(convert, "blender", lambda: pytest.fail("No preview requested"))
+    assert "Wrote" in server.asset_lod(str(game), "mesh")
+    files = {path: path.read_bytes() for path in game.rglob("*") if path.is_file()}
+    temporary = []
+
+    def render(exe, script, jobs, folder):
+        assert script == "blender_render.py" and exe == "blender"
+        assert [Path(job["model"]).read_bytes() for job in jobs] == [original, low]
+        assert [job["match_previous"] for job in jobs] == [False, True]
+        temporary.append(Path(folder))
+        for job, color in zip(jobs, ("red", "green"), strict=True):
+            Image.new("RGBA", (256, 256), color).save(job["out"])
+
+    monkeypatch.setattr(convert, "blender", lambda: "blender")
+    monkeypatch.setattr(convert, "run", render)
+    said, picture = server.asset_lod(str(game), "mesh", compare=True)
+    assert "128 → 32" in said
+    with Image.open(io.BytesIO(picture.data)) as image:
+        assert image.width == 512 and image.height > 256
+        assert image.getpixel((128, 128)) == (255, 0, 0) and image.getpixel((384, 128)) == (0, 128, 0)
+    assert not temporary[0].exists()
+    assert {path: path.read_bytes() for path in game.rglob("*") if path.is_file()} == files
+
+
+@pytest.mark.parametrize("reason", ["missing", "partial", "broken", "empty"])
+def test_lod_comparison_failure_keeps_the_copy(game, lod_model, monkeypatch, reason):
+    project.place(game, lod_model[0], "mesh")
+    low = _lod_grid(4)
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (low, 128, 32))
+    monkeypatch.setattr(convert, "blender", lambda: None if reason == "missing" else "blender")
+
+    def render(exe, script, jobs, folder):
+        Image.new("RGBA", (256, 256), "red").save(jobs[0]["out"])
+        if reason == "broken":
+            Path(jobs[1]["out"]).write_bytes(b"bad png")
+        if reason == "empty":
+            Image.new("RGBA", (256, 256)).save(jobs[1]["out"])
+        return "render failed"
+
+    monkeypatch.setattr(convert, "run", render)
+    said = server.asset_lod(str(game), "mesh", compare=True)
+    assert "Wrote" in said and "Comparison unavailable" in said
+    assert (game / "public/assets/models/mesh.lod1.glb").read_bytes() == low and project.audit(game)[1] == []
+
+
 def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):
     def missing():
         raise AssetError("optional CLI missing")

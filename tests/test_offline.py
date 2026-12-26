@@ -3471,17 +3471,75 @@ def test_lod_dropped_transform_preserves_previous_copy_and_records(game, library
     assert previous == {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
 
 
+@pytest.mark.parametrize("change", ["required", "missing_fallback", "unnormalized"])
+def test_lod_rejects_broken_optional_transform_fallback(monkeypatch, change):
+    original = _transformed_grid(override=True)
+    doc, blob = glb.split(_transformed_grid(8, override=True))
+    attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+    if change == "required":
+        doc["extensionsRequired"] = [_TRANSFORM]
+    elif change == "missing_fallback":
+        del attrs["TEXCOORD_0"]  # the selected TEXCOORD_1 still works
+    else:
+        doc["accessors"][attrs["TEXCOORD_0"]]["componentType"] = 5123
+    _return_lod(monkeypatch, glb.rebuilt(doc, blob))
+    with pytest.raises(AssetError, match=_TRANSFORM):
+        lod.simplify(original, 0.5)
+
+
 @pytest.mark.skipif(not shutil.which("gltf-transform"), reason="optional glTF Transform CLI is not on PATH")
-@pytest.mark.parametrize("required,override", [(False, False), (True, True)])
+@pytest.mark.parametrize("required", [False, True])
+@pytest.mark.parametrize("override", [False, True])
 def test_lod_with_real_texture_transform(required, override):
     original = _transformed_grid(required=required, override=override)
     result, before, after = lod.simplify(original, 0.5)
     assert 0 < after < before == 512
-    doc = glb.document(result)
+    doc, blob = glb.split(result)
     assert (_TRANSFORM in doc.get("extensionsRequired", [])) == required
     pbr = doc["materials"][0]["pbrMetallicRoughness"]
     expected = glb.document(original)["materials"][0]["pbrMetallicRoughness"]
     assert pbr["baseColorTexture"]["extensions"] == expected["baseColorTexture"]["extensions"]
+    # Vertices can be reordered. Check the UVs against each surviving position, including the mirrored second set.
+    attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+    positions = glb._values(doc, blob, attrs["POSITION"])
+    for i in range(2 if override else 1):
+        coords = glb._values(doc, blob, attrs[f"TEXCOORD_{i}"])
+        for (x, y, _), uv in zip(positions, coords, strict=True):
+            assert uv == pytest.approx(((16 - x if i else x) / 16, y / 16))
+
+
+def _shared_transform_grid(n=16):
+    doc, blob = glb.split(_transformed_grid(n, override=True))
+    material = doc["materials"][0]
+    material["emissiveFactor"] = [0.25, 0.25, 0.25]
+    material["emissiveTexture"] = {"index": 0, "texCoord": 1, "extensions": {
+        _TRANSFORM: {"texCoord": 0, "offset": [0.875, 0.25], "scale": [-0.5, 0.5], "rotation": -0.125}}}
+    return glb.rebuilt(doc, blob)
+
+
+@pytest.mark.skipif(not shutil.which("gltf-transform"), reason="optional glTF Transform CLI is not on PATH")
+def test_lod_keeps_distinct_transforms_on_a_shared_image():
+    original = _shared_transform_grid()
+    result, before, after = lod.simplify(original, 0.5)
+    assert 0 < after < before
+    src = glb.document(original)["materials"][0]
+    doc = glb.document(result)
+    dst = doc["materials"][0]
+    base = dst["pbrMetallicRoughness"]["baseColorTexture"]
+    glow = dst["emissiveTexture"]
+    assert doc["textures"][base["index"]]["source"] == doc["textures"][glow["index"]]["source"]
+    assert base["extensions"] == src["pbrMetallicRoughness"]["baseColorTexture"]["extensions"]
+    assert glow["texCoord"] == 1 and glow["extensions"] == src["emissiveTexture"]["extensions"]
+
+
+def test_lod_rejects_copying_the_base_transform_to_another_map(monkeypatch):
+    original = _shared_transform_grid()
+    doc, blob = glb.split(_shared_transform_grid(8))
+    material = doc["materials"][0]
+    material["emissiveTexture"]["extensions"] = material["pbrMetallicRoughness"]["baseColorTexture"]["extensions"]
+    _return_lod(monkeypatch, glb.rebuilt(doc, blob))
+    with pytest.raises(AssetError, match=_TRANSFORM):
+        lod.simplify(original, 0.5)
 
 
 def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):

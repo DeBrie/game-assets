@@ -177,6 +177,10 @@ A file is written only when it is the same as the one that was placed. Files tha
 
 ### Optional lower-detail models
 
+Use this for heavy static models seen at a distance, especially in web games. Skip it when the engine already
+handles LODs. At 5,000 triangles or fewer the tool gives a hint about the likely benefit. It still tries to
+simplify the model, since a game might show many copies at once.
+
 Install the optional [glTF Transform CLI](https://gltf-transform.dev/cli) with `npm install --global @gltf-transform/cli`
 and make sure `gltf-transform` is on the MCP server's PATH. Then ask your agent for a lighter copy of a model, or call `asset_lod(project=..., slot="tree-oak", ratio=0.5)`
 on a static GLB placeholder or a final model recorded by `asset_finalize`. This generates one `tree-oak.lod1.glb` beside `tree-oak.glb`.

@@ -24,7 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import CACHE, LIBRARY, AssetError, alike, browse, choices, famous, glb, keys, labels, languages, licenses, net, preview, project as games, scene, sheets, smaller, sources, tastes, tidy, updates
+from . import CACHE, LIBRARY, AssetError, alike, browse, choices, famous, glb, keys, labels, languages, licenses, lod, net, preview, project as games, scene, sheets, smaller, sources, tastes, tidy, updates
 from .play import for_code
 
 INSTRUCTIONS = """Free game art (CC0, and credit-only CC-BY when the user allows it), for any game project. Use it whenever a game needs tilesets, models, textures, skies, sprites, effects, UI, sounds, voices or animations,
@@ -47,7 +47,9 @@ Don't leave grey boxes or build stand-in art in code when something here fits.
    A character without the moves the game needs? Pass moves=<id of an animation asset> and clips="Walk_Loop, Sword_Attack": they are fitted to its body.
    The set stops looking like one? asset_audit lists those reasons: find the piece picked for another one.
 5. asset_finalize swaps in the final art at the same path, so no code changes. It says when a sprite or model would float or sink: ask the user, then feet=true. asset_audit lists the placeholders still left; asset_remove takes out one the game no longer needs.
-   Heavy models that also stand far away? asset_lod writes a lighter copy beside one that doesn't move, when the user has glTF Transform. asset_atlas puts the pictures of one model together in a copy, for fewer draws.
+   For heavy static GLBs seen at a distance, especially in web games, asset_lod makes a lighter copy with glTF Transform.
+   Use the original up close. After asset_finalize, regenerate the copy from the final model. Skip it when the engine already handles LODs.
+   Web games can look up <slot>.lod1 in asset-paths.json. asset_atlas packs textures into a copy for fewer draws.
 
 The user has the game open in Unity, Godot or Unreal, or a scene in Blender, and wants the art in the scene, not only in the project ("put three barrels by the door")? scene_look shows what is there and where, scene_add puts a slot's art in it,
 scene_change moves, turns, scales or takes out what was added. Look again afterwards: does it stand on the floor, face the right way and fit in size?
@@ -1224,6 +1226,7 @@ def asset_lod(project: Project, slot: Slot,
     The game can load this file for the distant view; this tool does not change game code."""
     rel, before, after, credit = games.make_lod(games.root_of(project), f"{option}/{slot}" if option else slot, ratio)
     out = f"Wrote {rel}: {before:,} → {after:,} triangles. The full-detail model and credits are unchanged."
+    out += lod.advice(before)
     if credit:
         out += "\nKeep its existing credit and note that the mesh was simplified when you distribute the lower-detail version."
     return out

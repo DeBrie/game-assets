@@ -3247,6 +3247,31 @@ def test_lod_rolls_back_and_protects_files(game, lod_model, monkeypatch):
         project.make_lod(game, "mesh")
 
 
+@pytest.mark.parametrize("triangles,light", [(5000, True), (5001, False)])
+def test_lod_lightweight_hint_is_only_advisory(game, lod_model, monkeypatch, triangles, light):
+    project.place(game, lod_model[0], "mesh")
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), triangles, 32))
+    said = server.asset_lod(str(game), "mesh")
+    assert ("already light" in said) == light
+    assert "Wrote" in said and (game / "public/assets/models/mesh.lod1.glb").is_file()
+
+
+def test_light_model_with_no_gain_keeps_the_existing_copy(game, lod_model, monkeypatch):
+    project.place(game, lod_model[0], "mesh")
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+
+    def simplify(command, **kwargs):
+        Path(command[3]).write_bytes(_lod_grid(4))
+
+    monkeypatch.setattr(lod.subprocess, "run", simplify)
+    low, *_ = project.make_lod(game, "mesh")
+    previous = (game / low).read_bytes()
+    monkeypatch.setattr(lod.subprocess, "run", lambda command, **kwargs: Path(command[3]).write_bytes(_lod_grid()))
+    with pytest.raises(AssetError, match="already light"):
+        project.make_lod(game, "mesh")
+    assert (game / low).read_bytes() == previous
+
+
 def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):
     def missing():
         raise AssetError("optional CLI missing")

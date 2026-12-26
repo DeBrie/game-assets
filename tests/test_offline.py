@@ -2988,7 +2988,8 @@ def test_atlas_and_lod_are_independent_optional_copies(game, atlas_model, monkey
     assert back == [base] and "asset_atlas" in missing["shop"] and "asset_lod" in missing["shop"]
     assert scene.art(game, "shop")["files"] == [base]
     project.make_atlas(game, "shop")
-    assert json.loads((game / "public/assets/asset-paths.json").read_text()) == {"shop": ["models/shop.glb"]}
+    assert json.loads((game / "public/assets/asset-paths.json").read_text()) == {
+        "shop": ["models/shop.glb"], "shop.lod1": ["models/shop.lod1.glb"]}
     final = tmp_path / "final.glb"
     final.write_bytes(original)
     project.finalize(game, "shop", final, "Jo", "owned", "made here")
@@ -3160,7 +3161,8 @@ def test_lod_restore_keeps_the_original_independent(game, lod_model, monkeypatch
     assert scene.art(game, "mesh")["files"] == [base]  # the copy is still gone, and the original can go in the scene
     project.make_lod(game, "mesh")
     assert project.audit(game)[1] == []
-    assert json.loads((game / "public/assets/asset-paths.json").read_text()) == {"mesh": ["models/mesh.glb"]}
+    assert json.loads((game / "public/assets/asset-paths.json").read_text()) == {
+        "mesh": ["models/mesh.glb"], "mesh.lod1": ["models/mesh.lod1.glb"]}
 
 
 @pytest.mark.parametrize("missing_lod", [False, True])
@@ -3188,16 +3190,42 @@ def test_lod_moves_with_selected_look(game, lod_model, monkeypatch):
     project.rename_option(game, "retro", "classic")
     renamed = project.load(game)["assets"]["classic/mesh"]
     assert renamed["lod"]["path"] in renamed["files"]
+    paths = json.loads((game / "public/assets/options/classic/asset-paths.json").read_text())
+    assert paths == {"mesh": ["models/mesh.glb"], "mesh.lod1": ["models/mesh.lod1.glb"]}
     _, moved, _ = project.pick(game, "classic")
     assert "public/assets/models/mesh.lod1.glb" in moved
     assert all(not (game / path).exists() for path in placed.values())
     assert project.load(game)["assets"]["mesh"]["lod"]["path"] in moved and project.audit(game)[1] == []
+    assert json.loads((game / "public/assets/asset-paths.json").read_text()) == paths
+
+
+def test_lod_web_paths_follow_final_art_and_protect_edits(game, lod_model, monkeypatch, tmp_path):
+    project.place(game, lod_model[0], "mesh")
+    art = tmp_path / "final.glb"
+    art.write_bytes(_lod_grid())
+    project.finalize(game, "mesh", str(art), "Sam", "owned", "made here")
+    paths = game / "public/assets/asset-paths.json"
+    initial = paths.read_bytes()
+    manifest = (game / project.MANIFEST).read_bytes()
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), 128, 32))
+    paths.write_bytes(b"edited")
+    with pytest.raises(AssetError, match="asset-paths.json"):
+        project.make_lod(game, "mesh")
+    assert paths.read_bytes() == b"edited" and (game / project.MANIFEST).read_bytes() == manifest
+    assert not (game / "public/assets/models/mesh.lod1.glb").exists()
+    paths.write_bytes(initial)
+    low, *_ = project.make_lod(game, "mesh")
+    assert json.loads(paths.read_bytes())["mesh.lod1"] == ["models/mesh.lod1.glb"]
+    project.finalize(game, "mesh", str(art), "Sam", "owned", "new export")
+    assert paths.read_bytes() == initial and not (game / low).exists()
 
 
 def test_lod_rolls_back_and_protects_files(game, lod_model, monkeypatch):
     asset, original = lod_model
     [base], *_ = project.place(game, asset, "mesh")
     low = game / base.replace(".glb", ".lod1.glb")
+    paths = game / "public/assets/asset-paths.json"
+    previous = paths.read_bytes()
     manifest = (game / project.MANIFEST).read_bytes()
     credits = (game / project.CREDITS).read_bytes()
     monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), 128, 32))
@@ -3211,6 +3239,7 @@ def test_lod_rolls_back_and_protects_files(game, lod_model, monkeypatch):
         with pytest.raises(AssetError, match="failed save"):
             project.make_lod(game, "mesh")
     assert not low.exists() and (game / base).read_bytes() == original
+    assert paths.read_bytes() == previous
     assert (game / project.MANIFEST).read_bytes() == manifest and (game / project.CREDITS).read_bytes() == credits
     project.make_lod(game, "mesh")
     low.write_bytes(b"changed")

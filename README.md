@@ -182,6 +182,10 @@ and make sure `gltf-transform` is on the MCP server's PATH. Then ask your agent 
 on a static GLB placeholder or a final model recorded by `asset_finalize`. This generates one `tree-oak.lod1.glb` beside `tree-oak.glb`.
 Keep using the original up close and load the simplified file farther away. No decoder or engine changes are added.
 
+In web games, `asset-paths.json` keeps `"tree-oak": ["models/tree-oak.glb"]` and adds
+`"tree-oak.lod1": ["models/tree-oak.lod1.glb"]`. For a style option, read that option's list.
+Use the original when the extra key is absent. The game decides when to switch.
+
 The error limit can leave more triangles than the requested ratio. The tool reports the actual
 count and writes nothing if it cannot simplify the mesh. Rigging, animation, morph targets and external data are unsupported.
 The copy shares the original's license record. Replacing, finalizing or removing a slot removes its old copy.

@@ -26,6 +26,15 @@ def released(asset):
     return next((game for game, names in _GAMES if names.search(text)), "")
 
 
+# The tune of a cover belongs to whoever wrote it, whatever the one who plays it allows.
+_COVER = re.compile(r"\((?:[^)]* )?covers?\)|(?<![a-z])(?:(?:nes|snes|chiptune|8[- ]?bit|16[- ]?bit|metal|rock|piano|guitar|synth(?:wave)?) covers?|cover (?:of|version)|tribute to|(?<=\d )tribute)(?![a-z])", re.I)
+
+
+def cover(asset):
+    """Whether a piece of music says it plays someone else's tune."""
+    return asset.kind == "audio" and bool(_COVER.search(asset.title.replace("_", " ")))
+
+
 def named(asset):
     """The known name an uploader gave a piece, "" when there is none. A model's tags count too; those of a picture or a sound mostly say what it is good for."""
     text = f"{asset.title} | {asset.tags if asset.kind == 'model' else ''}".replace("_", " ")

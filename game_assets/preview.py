@@ -20,7 +20,7 @@ from .project import inside
 CELL, LABEL, COLUMNS = 256, 34, 4
 
 
-DRAWN = 2  # goes up when models are drawn or put right in another way, so no old picture of them is shown
+DRAWN = 3  # goes up when models are drawn or put right in another way, so no old picture of them is shown
 
 
 def _model_key(asset, behind=False):
@@ -43,7 +43,7 @@ def _render_models(todo, behind=False):
         if not fmt:
             return asset, None, f"only comes as {', '.join(asset.formats)}" if asset.formats else "a pack with no picture; open it to see its models"
         try:
-            return asset, {f: materials.mended(glb.healed(c)) if f.endswith(".glb") else c for f, c in source.fetch(asset, fmt, "1k").items()}, ""
+            return asset, {f: materials.fixed(asset, glb.healed(c)) if f.endswith(".glb") else c for f, c in source.fetch(asset, fmt, "1k").items()}, ""
         except AssetError as e:
             return asset, None, str(e)
         except Exception as e:  # as in pictures(): one odd record must not take the others with it
@@ -111,7 +111,8 @@ def _font_at(data, px):
 
 
 def _open(data):
-    if isinstance(data, bytes) and (b"<svg" in data[:2000]):
+    # A PNG can carry an <svg in its notes about who made it, so look at how the file starts.
+    if isinstance(data, bytes) and data.removeprefix(b"\xef\xbb\xbf").lstrip()[:1] == b"<" and b"<svg" in data[:2000]:
         data = bytes(resvg_py.svg_to_bytes(svg_string=data.decode("utf-8"), width=CELL))
     im = Image.open(io.BytesIO(data) if isinstance(data, bytes) else data)
     return im.convert("RGBA"), im.size
@@ -228,6 +229,8 @@ def pictures(items, draw=True, seconds=None, whole=False):
                     return next(data for name, data in source.fetch(asset, "", "1k").items() if name.endswith(".png")), ""
                 except (AssetError, StopIteration):
                     pass  # then its one frame
+            if asset.ref.get("screen_colors") and convert.blender():
+                return None, ""  # its own picture is as pale as the file
             return source.thumb(asset), ONE_FRAME if asset.ref.get("zoomed") else ""
         except AssetError as e:
             return None, str(e)
@@ -365,7 +368,7 @@ def _inside(source, asset):
     try:
         came = next(c for f, c in source.fetch(asset, "glb", "1k").items() if f.endswith(".glb"))
         whole = glb.healed(came)
-        data = materials.mended(whole)
+        data = materials.fixed(asset, whole)
         parts, clips = glb.parts(data), [f"{name} ({seconds:g} s)" for name, seconds in glb.motion(data)["clips"]]
     except (AssetError, OSError, StopIteration, ValueError, LookupError, TypeError, struct.error):
         return []  # only extra: the picture is there
@@ -386,7 +389,7 @@ def _inside(source, asset):
         first.append(f"{len(names)} materials: {', '.join(names[:12])}{', ...' if len(names) > 12 else ''}")
     if whole != came:
         first.append("some of its points are broken, and a game would not draw it; asset_place puts them right")
-    if data != whole:
+    if materials.mended(whole) != whole:
         first.append("its materials are of an old kind that three.js no longer reads; asset_place turns them into today's")
     first += glb.needs(data) + glb.costs(data)
     said = first + ([f"{len(parts)} parts: {', '.join(parts[:30])}{', ...' if len(parts) > 30 else ''}"] if len(parts) > 1 else [])

@@ -32,7 +32,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
 from game_assets import AssetError, alike, atlas, browse, choices, convert, famous, fonts, glb, joins, keys, labels, languages, licenses, lod, materials, motion, net, packs, preview, project, scene, server, sheets, smaller, sources, swap, tastes, tidy, unity, updates
 
@@ -3672,6 +3672,26 @@ def drawn_sheet(size, *rectangles):
 def png_of(im):
     im.save(data := io.BytesIO(), "PNG")
     return data.getvalue()
+
+
+def test_a_png_that_carries_an_svg_in_its_notes_is_shown():
+    notes = PngImagePlugin.PngInfo()
+    notes.add_text("made", '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    Image.new("RGB", (30, 20), "red").save(data := io.BytesIO(), "PNG", pnginfo=notes)
+    assert b"<svg" in data.getvalue()[:2000]
+    assert preview._open(data.getvalue())[1] == (30, 20)
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>'
+    for start in (b"", b"\xef\xbb\xbf", b"\n  ", b'<?xml version="1.0"?>\n'):
+        assert preview._open(start + svg)[0].mode == "RGBA"
+
+
+def test_undecided_is_the_same_as_not_given(library, game):
+    library("forest", {"LICENSE": "CC0", "barrel.png": png_of(Image.new("RGBA", (16, 16), "brown"))})
+    assert server.asset_search("barrel", source="library", look="undecided", view="undecided") == server.asset_search("barrel", source="library")
+    with pytest.raises(AssetError, match="look must be one of"):
+        server.asset_search("barrel", look="nice")
+    with pytest.raises(AssetError, match="Give ids"):
+        server.asset_label(["library:forest:barrel"], look="undecided")
 
 
 def test_boxes_on_a_grid():
@@ -7750,3 +7770,68 @@ def test_a_session_that_sits_idle_lets_go_of_its_lists(library, monkeypatch):
     with pytest.raises(StopIteration):
         tidy._watch()
     assert done == [1]  # once, until a tool is used again
+
+def test_plain_colors_saved_as_screens_show_them_are_put_right():
+    doc, blob = glb.split(_boned())
+    doc["materials"] = [{"name": "red", "pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 0, 0.4]}}, {"name": "flat", "extensions": {"KHR_materials_unlit": {}}, "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1]}}]
+    model = glb.rebuilt(doc, blob)
+    assert "It has metal (red)" in " ".join(glb.needs(model))
+    kit, other = sources.SOURCES["kenney3d"].get("nature-kit:tree_default"), made("tree")
+    red, flat = glb.document(materials.fixed(kit, model))["materials"]
+    assert red["pbrMetallicRoughness"] == {"baseColorFactor": [1, 0.21404, 0, 0.4], "metallicFactor": 0} and flat["pbrMetallicRoughness"]["baseColorFactor"][0] == 0.5
+    kit.formats, source = ["glb"], types.SimpleNamespace(fetch=lambda *_: {"model.glb": model})
+    assert (said := " ".join(preview._inside(source, kit))) and "old kind" not in said  # other colors are no old materials
+    assert materials.fixed(other, model) == model and not glb.needs(materials.fixed(kit, model)) and materials.recolored(b"no model") == b"no model"
+    assert not sources.SOURCES["kenney3d"].get("castle-kit:" + next(k for k in sources.SOURCES["kenney3d"]._models() if k.startswith("castle-kit/")).split("/")[1]).ref.get("screen_colors")
+
+
+def _scan(paper, *drawn):
+    im = Image.new("RGB", (400, 300), paper)
+    for box, color in drawn:
+        ImageDraw.Draw(im).rectangle(box, fill=color)
+    im.save(out := io.BytesIO(), "JPEG", quality=80)
+    return {"sprite.jpg": out.getvalue()}
+
+
+def test_a_scanned_page_is_cut_without_its_paper():
+    raw = _scan((225, 215, 190), ((50, 50, 150, 200), "black"), ((80, 80, 120, 120), (225, 215, 190)), ((250, 60, 340, 220), (120, 30, 30)))
+    found = sheets.pieces_of(raw, "drawings")
+    assert set(found) == {"001.png", "002.png"}
+    one = Image.open(io.BytesIO(found["001.png"]))
+    assert abs(one.width - 101) < 8 and one.getpixel((50, 50))[3] == 255  # the paper inside it stays
+    around = Image.open(io.BytesIO(sheets.pieces_of(raw, "around 230,40 360,40 360,240 230,240")["001.png"]))
+    assert abs(around.width - 91) < 8 and abs(around.height - 161) < 8
+
+
+def test_a_figure_in_a_full_print_is_cut_along_the_line():
+    raw = _scan("white", *(((x, y, x + 9, y + 9), "black") for x in range(0, 400, 20) for y in range(0, 300, 20)))
+    piece = Image.open(io.BytesIO(sheets.pieces_of(raw, "around 100,50 200,50 150,200")["001.png"]))
+    assert piece.width <= 101 and piece.getpixel((0, piece.height - 1))[3] == 0
+    photo = Image.linear_gradient("L").resize((400, 300)).convert("RGB")
+    photo.save(out := io.BytesIO(), "JPEG")
+    with pytest.raises(AssetError, match="cut='around"):
+        sheets.pieces_of({"sprite.jpg": out.getvalue()}, "drawings")
+
+
+def test_a_tiny_outline_on_a_big_scan_is_cut():
+    page = Image.new("RGB", (3000, 2000), "white")
+    ImageDraw.Draw(page).rectangle((100, 100, 101, 101), fill="black")
+    page.info[sheets.SCAN] = True
+    for size in (1, 2, 20):
+        area = Image.new("L", page.size)
+        ImageDraw.Draw(area).rectangle((100, 100, 100 + size, 100 + size), fill=255)
+        assert sheets.off_paper(page.convert("RGBA"), area).size == page.size
+
+
+def test_a_museum_search_keeps_a_name_as_typed():
+    read = lambda query, names: server.languages.read(query, sources.is_english, names=names)[0].split(", ")
+    assert read("posada", True)[0] == "posada" and read("calavera, posada", True)[::2] == ["calavera", "posada"] and "posada" not in read("calavera, posada", False)
+
+
+def test_a_cover_says_the_tune_is_someone_elses():
+    from game_assets import famous
+    some = lambda title, kind="audio": famous.cover(made(title, kind))
+    old = made("Greensleeves (Piano Cover)", "audio")
+    assert some("Old march (NES Cover)") and some("StarControl 2 Tribute") and not famous.named(old)
+    assert "A COVER" in server._short([old], {})[0] and "folk song" in "".join(server._shared([old])) and "LOOK TWICE" not in "".join(server._shared([old]))
+    assert not some("Bloody Tribute") and not some("Forest theme (remix)") and not some("Drain cover", "texture") and not some("Take cover") and not some("Under cover")

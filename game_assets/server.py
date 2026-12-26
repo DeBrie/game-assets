@@ -127,14 +127,17 @@ Editor = Annotated[str, _about("unity, godot, unreal or blender. Empty: the one 
 Tags = Annotated[str, _about("Words that help the search find it, comma separated, like 'dungeon, stone'.")]
 
 
-def _check_labels(look, view, kind=""):
+def _labels(look, view, kind=""):
+    """-> (look, view), with undecided as not given"""
+    look, view = ("" if value == games.UNDECIDED else value for value in (look, view))
     for name, value, allowed in (("look", look, games.LOOKS), ("view", view, games.VIEWS), ("kind", kind, sources.KINDS)):
         if value and value not in allowed:
             raise AssetError(f"{name} must be one of: {', '.join(allowed)}")
+    return look, view
 
 
 def _facts(a, unsaid=()):
-    facts = [f"LOOK TWICE: named after {known}" if (known := famous.named(a)) else "", f"{a.narrow} ({a.kind})" if a.narrow else a.kind, a.look, a.view, f"{a.tile_px}px tiles" if a.tile_px else "", f"{a.triangles:,} triangles" if a.triangles else "", a.detail, f"faces {n} ways" if (n := sources.ways(a)) else "", f"FROM A GAME: made for {game}" if (game := famous.released(a)) else "", f"{a.made}-made" if a.made == "AI" else a.made, f"asks for credit ({a.credit})" if a.credit else "", "/".join(a.formats) if a.kind == "model" else "",
+    facts = [f"LOOK TWICE: named after {known}" if (known := famous.named(a)) else "", "A COVER: the tune can be someone else's" if famous.cover(a) else "", f"{a.narrow} ({a.kind})" if a.narrow else a.kind, a.look, a.view, f"{a.tile_px}px tiles" if a.tile_px else "", f"{a.triangles:,} triangles" if a.triangles else "", a.detail, f"faces {n} ways" if (n := sources.ways(a)) else "", f"FROM A GAME: made for {game}" if (game := famous.released(a)) else "", f"{a.made}-made" if a.made == "AI" else a.made, f"asks for credit ({a.credit})" if a.credit else "", "/".join(a.formats) if a.kind == "model" else "",
              f"NOT SURE: {', '.join(unsaid)}" if unsaid else ""]
     return [f for f in facts if f]
 
@@ -164,6 +167,8 @@ def _shared(shown, pack=False):
         out.append("What is a pack is opened with asset_search(pack=<its id>).")
     if any(famous.named(a) for a in shown):
         out.append("LOOK TWICE: its name is that of a known game, film or brand. A free license from an uploader doesn't cover a design that is someone else's: choose another one, or ask the user.")
+    if any(famous.cover(a) for a in shown):
+        out.append("A COVER: whoever plays it can only give away the recording. Is the tune old enough to be free, like a folk song? If not, choose other music, or ask the user.")
     if any(famous.released(a) for a in shown):
         out.append("FROM A GAME: its makers gave this art away, so using it is fine. But players can know it from that game: leave it out when the user wants a look of their own.")
     return out
@@ -173,7 +178,7 @@ def _short(shown, unsaid):
     """One line for each: the id, the name when the id doesn't say it, and only what could rule it out."""
     out = []
     for a in shown:
-        said = [f for f in _facts(a, unsaid.get(a.id, ())) if f.startswith(("NOT SURE", "LOOK TWICE", "FROM A GAME", "AI-made", "asks for credit"))]
+        said = [f for f in _facts(a, unsaid.get(a.id, ())) if f.startswith(("NOT SURE", "LOOK TWICE", "A COVER", "FROM A GAME", "AI-made", "asks for credit"))]
         named = [] if re.sub(r"[\W_]", "", a.title.lower()) in re.sub(r"[\W_]", "", a.id.lower()) else [a.title]
         out.append(" | ".join([a.id, *named, a.narrow or a.kind, *said]))
     return out
@@ -409,7 +414,7 @@ def _search(*args, **kwargs):
 def _searched(query, kind="", project="", source="", limit=24, option="", pack="", look="", view="", tile_px=0, no_ai=False, max_triangles=0, credit=False, min_size_m=0, max_size_m=0,
             like="", page=1, picture="", color="", without="", moves="", brief=False):
     """-> (what asset_search says, the assets on this page, what went wrong at a source)"""
-    _check_labels(look, view, kind)
+    look, view = _labels(look, view, kind)
     if picture and color:
         raise AssetError("Give a picture or a color, not both: a picture brings its own colors.")
     wanted, tint = alike.opened(picture) if picture else None, alike.color_of(color) if color else None
@@ -422,7 +427,7 @@ def _searched(query, kind="", project="", source="", limit=24, option="", pack="
         typed = list(dict.fromkeys(part.strip() for part in re.split("[,、，،]", query) if part.strip() in listed))
         left = [part.strip() for part in re.split("[,、，،]", query) if part.strip() and part.strip() not in listed]  # like -water
         query, later = ", ".join(typed[:THINGS] + left), typed[THINGS:]
-    query, read_as, unread = languages.read(query, sources.is_english)
+    query, read_as, unread = languages.read(query, sources.is_english, names=getattr(sources.SOURCES.get(source), "museum", False))
     if unread and not query:
         raise AssetError(f"Could not read {', '.join(unread)}. Use plain English words; the names of the assets are in English.")
     minus = r"(?<!\S)-([A-Za-z][\w'-]*)"
@@ -764,7 +769,7 @@ def asset_label(ids: Annotated[list[str], _about("Asset ids from asset_search, o
     Use it after asset_preview, for results marked NOT SURE or labeled wrong. Only label what you saw; leave out what you can't tell.
     It writes only to this computer's label file, never to the art. Labels other users shared through the game-assets repo also count; the user's own win.
     For packs the user already has, library_note says more."""
-    _check_labels(look, view, kind)
+    look, view = _labels(look, view, kind)
     changes = {k: v for k, v in {"look": look, "view": view, "tile_px": tile_px, "kind": kind}.items() if v}
     if not ids or bool(changes) == clear:
         raise AssetError("Give ids, and either at least one of look, view, tile_px and kind, or clear=true.")
@@ -1153,6 +1158,8 @@ def _placed(project, asset_id, slot, format, resolution, replace, option, why, m
         tastes.used(games.root_of(project), asset)
     out = [f"Placed {asset.title} by {asset.author} in slot {slot}:", *(f"  {f}" for f in games.rows(files)),
            f"License: {proof['license'] or proof['credit']}, checked at {proof['checked']}" + (f" (stated by {proof['stated_by']})" if proof["stated_by"] else "")]
+    if famous.cover(asset):
+        out.append("WATCH OUT: it says it is a cover or a tribute, so the tune can be someone else's. Unless that is old enough to be free, tell the user, or choose other music before the game goes public.")
     if known := famous.named(asset):
         out.append(f"WATCH OUT: it is named after {known}. A free license from an uploader doesn't cover a design that is someone else's. Tell the user, or choose another one before the game goes public.")
     if m := entry.get("moves"):
@@ -1441,7 +1448,7 @@ def source_add(repo: Annotated[str, _about("owner/name of a GitHub repo, like on
                only: Annotated[str, _about("A regular expression for the paths to use, to leave out screenshots and the like.")] = "") -> str:
     """Add a GitHub repo to this user's sources, for every project: asset_search then finds its art. Only with a CC0 license file in the repo.
     Read its README first: the art must be the owner's own, not collected from other sites. Adding a repo again updates it to its newest commit."""
-    _check_labels(look, view, kind)
+    look, view = _labels(look, view, kind)
     pack, counts = sources.add_repo(repo, look, view, tile_px, tags, kind, only)
     return f"Added {pack['id']}: " + ", ".join(f"{n} {k}" for k, n in counts.items()) + ". The owner's license file says CC0."
 
@@ -1461,7 +1468,7 @@ def library_note(zip_name: Annotated[str, _about("The pack's name as asset_sourc
     path = library.zips().get(zip_name)
     if not path:
         raise AssetError(f"No pack called {zip_name}. There are: {', '.join(library.zips()) or 'none yet'}.")
-    _check_labels(look, view)
+    look, view = _labels(look, view)
     if license:
         if not (page.startswith("https://") and stated_by.strip()):
             raise AssetError("A license needs the page it was read on (https link) and who read it (stated_by).")

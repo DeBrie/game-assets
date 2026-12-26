@@ -56,6 +56,13 @@ def _command():
     return [executable]
 
 
+def advice(triangles):
+    """A rule of thumb for one copy, never a limit on simplification."""
+    if triangles <= 5000:
+        return " This model is already light. A separate LOD may help little unless many copies are visible."
+    return ""
+
+
 def simplify(data, ratio):
     """Return simplified GLB bytes and achieved triangle counts; do not touch the project."""
     before = _triangles(data)
@@ -79,5 +86,5 @@ def simplify(data, ratio):
     if len(before) != len(after):
         raise AssetError("Simplification changed the number of mesh parts. No LOD was saved.")
     if sum(after) >= sum(before):
-        raise AssetError("Simplification did not reduce the triangle count within the error limit. No LOD was saved.")
+        raise AssetError("Simplification did not reduce the triangle count within the error limit. No LOD was saved." + advice(sum(before)))
     return result, sum(before), sum(after)

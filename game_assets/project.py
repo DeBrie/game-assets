@@ -62,7 +62,7 @@ def _save_manifest(root, data):
     net.write_atomic(root / MANIFEST, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode())
 
 
-def save(root, data):
+def _save_paths(root, data):
     lists = {rel: (json.dumps(slots, indent=1, ensure_ascii=False) + "\n").encode() for rel, slots in _paths(data).items() if slots or rel in data.get("path_lists", {})}
     old = [rel for rel in data.get("path_lists", {}) if rel not in lists]  # of a look that is gone, or from when this was a web game
     _own_lists(root, data, lists, old)  # before anything is written
@@ -70,6 +70,14 @@ def save(root, data):
         data["path_lists"] = {rel: _text_hash(content) for rel, content in lists.items()}
     else:
         data.pop("path_lists", None)
+    for rel, content in lists.items():
+        net.write_atomic(inside(root, rel), content)
+    for rel in old:
+        inside(root, rel).unlink(missing_ok=True)
+
+
+def save(root, data):
+    _save_paths(root, data)
     _save_manifest(root, data)
     lines = ["# Asset credits", "", f"Written by the game-assets tool from `{MANIFEST}`. Change it there, not here.", "",
              "| Asset | Status | What | Author | License | Source |", "|---|---|---|---|---|---|"]
@@ -83,10 +91,6 @@ def save(root, data):
         lines += ["", "## Credits the game must show", "", "Their licenses ask for these lines in the game, for example on its credits screen.", "",
                   *(f"- {line}" for line in owed)]
     net.write_atomic(root / CREDITS, ("\n".join(lines) + "\n").encode())
-    for rel, content in lists.items():
-        net.write_atomic(inside(root, rel), content)
-    for rel in old:
-        inside(root, rel).unlink(missing_ok=True)
 
 
 def _own_lists(root, data, lists, old):
@@ -108,7 +112,11 @@ def _paths(data):
     for key, a in data["assets"].items():
         option, _, slot = key.rpartition("/")
         folder = f"{base}/options/{option}/" if option else f"{base}/"
-        out.setdefault(folder + PATHS, {})[slot] = [rel.removeprefix(folder) for rel in original_files(a)]
+        paths = out.setdefault(folder + PATHS, {})
+        paths[slot] = [rel.removeprefix(folder) for rel in original_files(a)]
+        if "lod" in a:
+            # Dots cannot occur in a slot. Keep the original file list unchanged for existing loaders.
+            paths[f"{slot}.lod1"] = [a["lod"]["path"].removeprefix(folder)]
     return out
 
 
@@ -855,7 +863,11 @@ def _model_copy(root, slot, kind, suffix, build):
     """Build from the original, even when the slot already has other optional copies."""
     data = load(root)
     entry = data["assets"].get(slot)
-    if not entry or entry["status"] != "placeholder" or not entry.get("license_check"):
+    if kind == "lod" and entry and entry["status"] == "final":
+        # Final art carries the attribution supplied to asset_finalize instead of a source check.
+        if not all(entry.get(key, "").strip() for key in ("author", "license", "source")):
+            raise AssetError(f"Slot {slot} needs an author, license and source for its final art.")
+    elif not entry or entry["status"] != "placeholder" or not entry.get("license_check"):
         raise AssetError(f"Slot {slot} does not hold a license-checked placeholder.")
     originals = original_files(entry)
     if entry["kind"] != "model" or entry.get("animation") or len(originals) != 1 or not originals[0].endswith(".glb"):
@@ -885,14 +897,18 @@ def _model_copy(root, slot, kind, suffix, build):
     entry[kind] = {"path": rel} | details
     with all_or_nothing(root, [rel]):
         net.write_atomic(target, result)
+        if kind == "lod" and data["style"]["engine"] == "web":
+            _save_paths(root, data)
         _save_manifest(root, data)
     return rel, details, entry.get("credit", "")
 
 
-def make_lod(root, slot, ratio=0.5):
-    """Make one lower-detail copy of a license-checked placeholder."""
+def make_lod(root, slot, ratio=0.5, *, models=None):
+    """Make a lower-detail copy of a placed placeholder or final model."""
     def build(data):
         result, before, after = lod.simplify(data, ratio)
+        if models is not None:  # render these bytes after the project lock is released
+            models.extend((data, result))
         return result, {"ratio": ratio, "original_triangles": before, "triangles": after, "modified": "Mesh simplified"}
 
     rel, details, credit = _model_copy(root, slot, "lod", ".lod1.glb", build)

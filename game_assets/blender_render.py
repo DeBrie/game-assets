@@ -9,7 +9,7 @@ import bpy
 from mathutils import Vector
 
 
-def render(model, out, behind=False):
+def render(model, out, behind=False, frame=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     ext = model.rsplit(".", 1)[-1].lower()
     if ext in ("glb", "gltf"):
@@ -25,7 +25,7 @@ def render(model, out, behind=False):
     if not corners:
         raise RuntimeError("Error: no mesh in the file")
     low, high = (Vector(f(c[i] for c in corners) for i in range(3)) for f in (min, max))
-    center, radius = (low + high) / 2, max((high - low).length / 2, 1e-4)
+    center, radius = frame or ((low + high) / 2, max((high - low).length / 2, 1e-4))
 
     camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
     scene.collection.objects.link(camera)
@@ -58,12 +58,15 @@ def render(model, out, behind=False):
     scene.render.image_settings.file_format = "PNG"
     scene.render.filepath = out
     bpy.ops.render.render(write_still=True)
+    return center, radius
 
 
 with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as f:
     JOBS = json.load(f)
+frame = None
 for job in JOBS:
     try:
-        render(job["model"], job["out"], job.get("behind", False))
+        frame = render(job["model"], job["out"], job.get("behind", False), frame if job.get("match_previous") else None)
     except Exception:
+        frame = None
         traceback.print_exc()

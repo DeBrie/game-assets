@@ -29,7 +29,7 @@ FILTERS = ("only_matching", "no_ai", "max_triangles", "credit", "no_tastes")
 ENGINES = {"web": "public/assets", "unity": "Assets/GameAssets", "godot": "assets", "unreal": "Content/GameAssets", "roblox": "assets", "other": "assets"}
 FOLDERS = {"model": "models", "texture": "textures", "hdri": "hdris", "tileset": "tilesets", "sprite": "sprites", "background": "backgrounds",
            "ui": "ui", "audio": "audio", "font": "fonts", "effect": "effects", "voice": "voice", "animation": "animations"}
-TRACKED = {"glb", "gltf", "fbx", "obj", "png", "jpg", "jpeg", "webp", "hdr", "exr", "ogg", "wav", "mp3", "m4a", "svg", "ttf", "otf"}
+TRACKED = {"glb", "gltf", "fbx", "obj", "png", "jpg", "jpeg", "webp", "hdr", "exr", "ogg", "wav", "mp3", "m4a", "flac", "gif", "svg", "ttf", "otf"}
 ONE_ID = "Unity's scenes find art by the id in its .meta file, and after picking a look one of the two would be missing in them."
 _SLOT = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")
 
@@ -727,6 +727,11 @@ def _own_clips(files, title, clips):
 def _fetch(source, asset, other, fmt, resolution, clips, cut, pieces, plays="", max_px=0, form="", tiles=True, sound=""):
     """The files of an asset the way the game gets them. tiles: whether cut=frames may go by the tiles of its pack. -> (files, names of the clips put on it, their names at the source, the cut with its frame size, the fingerprint of what was downloaded when the tool made something else of it, {"heard": what was done to a sound, "kept": the own clips it keeps when not all, "lacks": what neither the character nor the library has a clip for})"""
     files, added, took, more = source.fetch(asset, fmt, resolution), [], [], {"heard": [], "kept": [], "lacks": []}
+    came, came_as = [c for _, c in sorted(files.items())], files
+    whole = {f: glb.healed(c) if f.lower().endswith(".glb") else c for f, c in files.items()}
+    files = {f: materials.fixed(asset, c) if f.lower().endswith(".glb") else c for f, c in whole.items()}
+    more["healed"], more["mended"] = whole != came_as, files != whole
+    files = play.from_gif(files)
     if " ".join(cut.lower().split()) == "frames" and (own := sheets.by_list(files, sheets.picture_in(files).size)) and own[0]:
         if plays and len({f[2:4] for f in sheets.listed(files)}) > 1:
             raise AssetError("The frames of this sheet have different sizes, so play can't go by them. Place it without cut: the list of its frames comes along, and most engines read it.")
@@ -734,10 +739,6 @@ def _fetch(source, asset, other, fmt, resolution, clips, cut, pieces, plays="", 
     if " ".join(cut.lower().split()) == "frames":  # the size and not "frames" is kept: final art in its place, and the same sheet fetched again, are cut the same way
         own = sheets.stated(files)
         cut = play.size_of(files, cut, own[0] if own else sheets.hint(asset) if tiles else asset.ref.get("frame"))
-    came, came_as = [c for _, c in sorted(files.items())], files
-    whole = {f: glb.healed(c) if f.lower().endswith(".glb") else c for f, c in files.items()}
-    files = {f: materials.fixed(asset, c) if f.lower().endswith(".glb") else c for f, c in whole.items()}
-    more["healed"], more["mended"] = whole != came_as, files != whole
     if plays:
         play.sheet_of(files, cut, plays)  # says what is wrong before anything is written
     elif cut:
@@ -749,19 +750,20 @@ def _fetch(source, asset, other, fmt, resolution, clips, cut, pieces, plays="", 
         came.append(theirs)
     elif clips:
         files, more["kept"] = _own_clips(files, asset.title, clips)
-    if sound:
+    flac = "flac" in asset.formats
+    if sound or flac:
         files, more["heard"] = smaller.sound(files, asset.title, sound, form)
     if form == smaller.CLEAR:
         clear = smaller.cleared(files, asset.title)
         if clear == files:
             form = ""
         files = clear
-    elif form == smaller.MP3 and not more["heard"]:
+    elif form == smaller.MP3 and not more["heard"] and not flac:
         made = smaller.as_mp3(files, asset.title)
         if made == files:
             form = ""
         files = made
-    elif max_px or form:
+    elif max_px or form in smaller.FORMATS:
         files = smaller.made(files, max_px, form)
     elif mended := {f: new for f, c in files.items() if f.lower().endswith(labels.FONT_EXT) and (new := fonts.mended(c)) != c}:
         files = files | mended
@@ -823,6 +825,10 @@ def place(root, asset_id, slot, fmt="", resolution="1k", replace=False, why="", 
     if form in (smaller.MP3, smaller.CLEAR) and not made_from:  # it was small enough, or see-through as it comes
         form = ""
     changed = [f"turned from {'fbx' if 'fbx' in asset.formats else 'obj'} into glb with Blender"] if asset.kind == "model" and fmt == "glb" and asset.formats and "glb" not in asset.formats else []
+    if "gif" in asset.formats:
+        changed.append("GIF turned into a sprite sheet with its frame times" if "sheet.json" in files else "GIF turned into PNG")
+    if "flac" in asset.formats and form != smaller.MP3:
+        changed.append("FLAC turned into WAV")
     if plays:
         changed.append("animations made of its frames")
     elif cut:

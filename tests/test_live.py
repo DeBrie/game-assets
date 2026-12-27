@@ -77,6 +77,9 @@ def test_protocol(game):
     ("github/open-duelyst/duelyst:units/boss_andromeda.png", ["sprites/x/sprite.plist", "sprites/x/sprite.png"]),
     ("github/Nieobie/game-icon-pack:svg/no-padding/1-game/heart.svg", ["ui/x.svg"]),
     ("github/wwwriks/wrad-arms:arms", ["models/x.glb"]),
+    ("opengameart:mech-stomp-step-sound", ["audio/x.wav"]),
+    ("opengameart:pixel-frog-1616", ["sprites/x.png"]),
+    ("opengameart:shattering-boulder", ["sprites/x/sheet.json", "sprites/x/sheet.png"]),
     ("opengameart:tiny-town:kenney_tiny-town/Tilemap/tilemap_packed.png", ["tilesets/x.png"]),
     ("github/zuujis-cc0/free-game-assets-effects:elements/ember_whirl/spritesheet.png", ["effects/x/sprite.png", "effects/x/sprite.txt"]),
 ])

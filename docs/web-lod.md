@@ -61,3 +61,6 @@ against the generated parts.
 Use copies generated from the same GLB. The helper checks mesh count, order by name, attributes
 and skin binding, but cannot detect all stale files. It refuses to attach twice or to a Three.js
 `LOD` tree. Skip it on models managed by any custom LOD system.
+
+For many copies of the same static prop, you can [instance the copies](web-instancing.md)
+at one fixed detail level. Call `lod.remove()` before batching those meshes.

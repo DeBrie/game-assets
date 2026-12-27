@@ -1,10 +1,11 @@
 // Optional Three.js helper. Keep one live scene, swapping only its render geometry.
-const managed = new WeakSet();
+const owner = Symbol.for("game-assets.meshOwner");
 
 function parts(root) {
     const meshes = [];
     root.traverse(node => {
-        if (node.isLOD || managed.has(node)) throw new Error("This model already uses LODs.");
+        if (node.isInstancedMesh || node[owner] === "instancing") throw new Error("This model already uses instancing.");
+        if (node.isLOD || node[owner]) throw new Error("This model already uses LODs.");
         if (node.isMesh) meshes.push(node);
     });
     return meshes;
@@ -63,7 +64,7 @@ export async function autoLod(paths, slot, root, load, options = {}) {
     const center = root.position.clone();
     const levels = meshes.length ? listed(paths, slot) : [];
     let settings = thresholds(levels, options);
-    meshes.forEach(mesh => managed.add(mesh));
+    for (const mesh of meshes) mesh[owner] = "autoLod";
     await Promise.all(levels.map(async entry => {
         try {
             const copy = parts(await load(entry.path));
@@ -85,7 +86,7 @@ export async function autoLod(paths, slot, root, load, options = {}) {
         const active = geometries(current);
         meshes.forEach((mesh, i) => {
             if (mesh.geometry === active[i]) mesh.geometry = original[i];
-            managed.delete(mesh);
+            delete mesh[owner];
         });
         levels.forEach(entry => delete entry.geometry);
         current = 0;

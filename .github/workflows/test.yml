@@ -18,6 +18,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - run: uv run pytest
+      - name: Three.js static instances
+        if: runner.os == 'Linux'
+        run: |
+          npm install --prefix tools/look --omit=dev --ignore-scripts --no-package-lock
+          node tests/web_instancing.mjs
       - name: The installed command, away from the checkout
         shell: bash
         run: |

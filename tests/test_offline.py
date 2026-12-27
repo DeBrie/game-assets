@@ -3186,6 +3186,152 @@ def lod_model(library):
     return asset.id, original
 
 
+def test_placement_lod_defaults_and_auto_threshold(game, library, monkeypatch):
+    light, heavy = _lod_grid(50), _lod_grid(51)
+    library("grids", {"LICENSE": "CC0", "small.glb": light, "large.glb": heavy})
+    small, large = "library:grids:small", "library:grids:large"
+    calls = []
+
+    def simplify(data, ratio):
+        calls.append((data, ratio))
+        return _lod_grid(36), sum(glb.triangles(data)), 2592
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    server.asset_place(str(game), large, "default")
+    assert not calls and "lod" not in project.load(game)["style"]
+    server.project_style(str(game), lod="auto")
+    assert json.loads(server.project_style(str(game)))["lod"] == "auto"
+    said = server.asset_place(str(game), slots={"big": large, "small": small})
+    assert calls == [(heavy, 0.5)] and "5,202 → 2,592" in said and "saved 2,610" in said
+    assert "Skipped LODs for small" in said and "5,000 triangles" in said
+    assert set(json.loads((game / "public/assets/asset-paths.json").read_text())) == {"big", "big.lod1", "small", "default"}
+    server.asset_place(str(game), large, "off", lod="off")
+    server.project_style(str(game), lod="off")
+    server.asset_place(str(game), large, "disabled")
+    assert len(calls) == 1
+    server.asset_place(str(game), large, "once", lod="auto")
+    assert len(calls) == 2 and project.audit(game)[1] == []
+
+
+def test_placement_lod_override_survives_style_pick_and_finalization(game, lod_model, monkeypatch, tmp_path):
+    asset, original = lod_model
+    final = tmp_path / "final.glb"
+    final.write_bytes(_lod_grid(10))
+    seen = []
+
+    def simplify(data, ratio):
+        seen.append((data, ratio))
+        n = {0.75: 6, 0.5: 6, 0.25: 4}[ratio]
+        return _lod_grid(n), sum(glb.triangles(data)), 2 * n ** 2
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    server.project_style(str(game), lod=[0.5])
+    project.set_option(game, "retro", {"look": "lowpoly"})
+    targets = [0.75, 0.5, 0.25]
+    said = server.asset_place(str(game), asset, "mesh", option="retro", lod=targets)
+    assert "Skipped 0.5" in said and "mesh.lod2.glb" in said
+    assert seen == [(original, ratio) for ratio in targets]
+    server.asset_place(str(game), asset, "flat", option="retro", lod="off")
+    project.pick(game, "retro")
+    finalize = lambda slot, **kw: server.asset_finalize(str(game), slot, str(final), "Sam", "owned", "made", **kw)
+    finalize("flat")
+    assert len(seen) == 3
+    said = finalize("mesh")
+    assert seen[3:] == [(final.read_bytes(), ratio) for ratio in targets]
+    assert "200 → 72" in said and "mesh.lod2.glb" in said
+    entry = project.load(game)["assets"]["mesh"]
+    assert entry["status"] == "final" and entry["lod"]["ratios"] == targets
+    assert (game / project.original_files(entry)[0]).read_bytes() == final.read_bytes()
+    finalize("mesh", lod="off")
+    assert len(seen) == 6 and "lod" not in project.load(game)["assets"]["mesh"]
+    finalize("flat", lod=[0.25])
+    assert seen[-1] == (final.read_bytes(), 0.25)
+    assert set(json.loads((game / "public/assets/asset-paths.json").read_text())) == {"flat", "flat.lod1", "mesh"}
+    assert project.audit(game)[1] == []
+
+
+def test_placement_lod_batch_keeps_failed_slot_and_continues(game, library, monkeypatch):
+    library("grids", {"LICENSE": "CC0", "one.glb": _lod_grid(), "two.glb": _lod_grid(10)})
+    library("ui", {"LICENSE": "CC0", "sign.png": PNG})
+    server.project_style(str(game), lod=[0.5, 0.25])
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+
+    def simplify(cmd, **kwargs):
+        corrupt = Path(cmd[2]).read_bytes() == _lod_grid() and cmd[5] == "0.25"
+        Path(cmd[3]).write_bytes(b"corrupt" if corrupt else _lod_grid(int(8 * float(cmd[5]))))
+
+    monkeypatch.setattr(lod.subprocess, "run", simplify)
+    said = server.asset_place(str(game), slots={"bad": "library:grids:one", "good": "library:grids:two", "sign": "library:ui:sign.png"})
+    assert "Skipped LODs for bad" in said and "Failed at ratio 0.25" in said and "NOT filled" not in said
+    assert "good.lod2.glb" in said and "LODs for sign" not in said
+    entries = project.load(game)["assets"]
+    assert set(entries) == {"bad", "good", "sign"} and "lod" not in entries["bad"]
+    assert (game / "public/assets/models/bad.glb").read_bytes() == _lod_grid()
+    assert not (game / "public/assets/models/bad.lod1.glb").exists()
+    assert len(project._lods(entries["good"])) == 2 and project.audit(game)[1] == []
+
+
+def test_placement_lod_missing_tool_and_failed_save_preserve_credit(game, library, monkeypatch, tmp_path):
+    library("grid", {"License.txt": "Licensed under CC-BY 4.0", "grid.glb": _lod_grid()})
+    page = "https://example.org/grid"
+    server.library_note("grid", author="Sam", page=page)
+    [asset] = sources.SOURCES["library"].search("grid", "model")
+    server.project_style(str(game), credit=True, lod=[0.5])
+    with monkeypatch.context() as m:
+        m.setattr(lod.shutil, "which", lambda name: None)
+        said = server.asset_place(str(game), asset.id, "mesh")
+    assert "Skipped LODs for mesh" in said and "glTF Transform CLI" in said
+    entry = project.load(game)["assets"]["mesh"]
+    assert entry["credit"] in (game / project.CREDITS).read_text() and "lod" not in entry
+    final = tmp_path / "new.glb"
+    final.write_bytes(_lod_grid(10))
+    save = project._save_manifest
+
+    def fail_copy(root, data):
+        if "lod" in data["assets"]["mesh"]:
+            raise AssetError("failed copy save")
+        save(root, data)
+
+    monkeypatch.setattr(project, "_save_manifest", fail_copy)
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), 200, 32))
+    said = server.asset_finalize(str(game), "mesh", str(final), "Sam", "CC-BY-4.0", page)
+    assert "final art" in said and "failed copy save" in said
+    now = project.load(game)["assets"]["mesh"]
+    assert now["status"] == "final" and now["license_check"] == entry["license_check"]
+    assert now["credit"] in (game / project.CREDITS).read_text()
+    assert "lod" not in now and (game / project.original_files(now)[0]).read_bytes() == final.read_bytes()
+    assert not (game / "public/assets/models/mesh.lod1.glb").exists()
+    assert json.loads((game / "public/assets/asset-paths.json").read_text()) == {"mesh": ["models/mesh.glb"]}
+    assert project.audit(game)[1] == []
+
+
+def test_placement_lod_replacement_and_unsupported_format(game, library, monkeypatch):
+    library("models", {"LICENSE": "CC0", "tree.glb": _lod_grid(), "oak.fbx": b"Kaydara FBX Binary"})
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), 128, 32))
+    server.project_style(str(game), lod=[0.5])
+    tree = "library:models:tree"
+    server.asset_place(str(game), tree, "tree")
+    said = server.asset_place(str(game), tree, "tree", replace=True)
+    assert "tree.lod1.glb" in said and "Removed with" not in said
+    oak = "library:models:oak"
+    said = server.asset_place(str(game), oak, "oak", format="fbx")
+    assert "Skipped LODs for oak" in said and "FBX" in said
+    assert (game / "public/assets/models/oak.fbx").is_file() and project.audit(game)[1] == []
+
+
+@pytest.mark.parametrize("bad", ["yes", [], [0.25, 0.5], [0.5, 0.5], [1], [float("nan")]])
+def test_placement_lod_rejects_bad_settings_before_writing(game, lod_model, bad):
+    project.place(game, lod_model[0], "mesh")
+    before = project.load(game)
+    with pytest.raises(AssetError, match="lod|ratio"):
+        server.project_style(str(game), lod=bad)
+    with pytest.raises(AssetError, match="lod|ratio"):
+        server.asset_place(str(game), lod_model[0], "other", lod=bad)
+    with pytest.raises(AssetError, match="lod|ratio"):
+        server.asset_finalize(str(game), "mesh", "unused", "Sam", "owned", "made", lod=bad)
+    assert project.load(game) == before
+
+
 def test_lod_levels_use_original_and_skip_redundant_results(game, lod_model, monkeypatch):
     asset, original = lod_model
     [base], *_ = project.place(game, asset, "mesh")

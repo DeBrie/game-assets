@@ -178,8 +178,8 @@ A file is written only when it is the same as the one that was placed. Files tha
 ### Optional lower-detail models
 
 Use this for heavy models seen at a distance, especially in web games. Skip it when the engine already
-handles LODs. At 5,000 triangles or fewer the tool gives a hint about the likely benefit. It still tries to
-simplify the model, since a game might show many copies at once.
+handles LODs. At 5,000 triangles or fewer, `asset_lod` gives a hint about the likely benefit. It still tries
+to simplify the model, since a game might show many copies at once.
 
 Install the optional [glTF Transform CLI](https://gltf-transform.dev/cli) with `npm install --global @gltf-transform/cli`
 and make sure `gltf-transform` is on the MCP server's PATH. Then ask your agent for a lighter copy of a model, or call `asset_lod(project=..., slot="tree-oak", ratio=0.5)`
@@ -196,6 +196,22 @@ Each level starts from the original. The tool skips any target that saves no mor
 last saved level. It numbers the remaining copies consecutively from `.lod1.glb` and reports the target,
 triangle count and file size for each. A successful call replaces the whole set, so requesting one level
 again removes the higher numbered copies. If generation fails or no target helps, the previous set stays in place.
+
+**Generate copies when placing art.** This is off by default. To try one 50% copy for GLBs with more
+than 5,000 triangles, pass `lod="auto"` to `asset_place`. To set that preference for future placements
+and final art across the project, use `project_style(project=..., lod="auto")`. Changing the preference
+leaves existing files alone.
+
+```python
+asset_place(project=..., asset_id=..., slot="knight", lod=[0.75, 0.5])
+asset_place(project=..., asset_id=..., slot="door", lod="off")
+```
+
+A list requests those ratios even on small models. With `slots`, the setting applies to every model in
+the batch, including placements in a style option. `asset_finalize` uses the slot's explicit setting or,
+if omitted at placement, the current project preference. Pass `lod` to `asset_finalize` to override it.
+If the CLI is missing, a model is unsupported or an export fails, the new full-detail art and credits
+stay in place. The reply explains what was skipped. Retry with `asset_lod` once the problem is fixed.
 
 In web games, `asset-paths.json` keeps `"tree-oak": ["models/tree-oak.glb"]` and adds
 `"tree-oak.lod1": ["models/tree-oak.lod1.glb"]`, then `tree-oak.lod2` and so on for any further copies.
@@ -227,7 +243,7 @@ each transformed map's offset, rotation, scale and UV sets against the original.
 or drops a transform, it leaves any previous copy in place. Texture atlasing still skips this extension.
 
 All copies share the original's license record. Replacing, finalizing or removing a slot removes its old copies.
-After finalizing, run `asset_lod` again to simplify the new model. The tool leaves your source file and credits alone.
+If automatic generation is off, run `asset_lod` again after finalizing. The tool leaves your source file and credits alone.
 If a copy goes missing, `asset_restore` tells you which ratios to pass to `asset_lod` after restoring the original.
 Keep the original attribution where required, and note the mesh simplification when distributing that derivative.
 

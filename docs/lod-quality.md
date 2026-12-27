@@ -35,8 +35,11 @@ can slip through. Check the model in motion at the distance where the game will 
 ## Regression checks
 
 Run `uv run pytest -k lod_quality` for the offline fixtures. Set `GAME_ASSETS_BLENDER` to the
-Blender executable to include the animated GLB fixture. Dropping every other row preserves each
-remaining vertex's UV, but interpolation across the missing waist row moves a two-color boundary.
+Blender executable to include two animated GLBs. On the painted grid, dropping every other row
+preserves each remaining vertex's UV, but interpolation across the missing waist row moves a
+two-color boundary. On the skinned grid, both meshes start flat. Only the second pose exposes the
+difference in where the joint bends. The [saved close-ups](../tests/lod/README.md) also run in CI
+without Blender.
 
 On the [Knight and Skeleton Mage examples](https://github.com/Rare-Works/game-assets/issues/246),
 the check caught the Knight's exposed cheek at an experimental error limit of 0.02 and the rear

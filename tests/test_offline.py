@@ -4054,6 +4054,38 @@ def test_lod_quality_retry_is_bounded_and_only_saves_a_checked_improvement(game,
     assert (game / base).read_bytes() == original and project.audit(game)[1] == []
 
 
+@pytest.mark.parametrize("second_size, accepted", [(6, True), (7, False)])
+def test_lod_quality_consecutive_retries_use_the_replacement(game, lod_model, monkeypatch, second_size, accepted):
+    asset, original = lod_model
+    project.place(game, asset, "mesh")
+    requests = []
+
+    def simplify(data, ratio):
+        assert data == original
+        requests.append(ratio)
+        size = {.5: 5, .125: 3, .75: 7, .4375: second_size}[ratio]
+        return _lod_grid(size), 128, 2 * size ** 2
+
+    def check(data, candidates):
+        return [lod_quality.Check("flagged" if level["ratio"] in (.5, .125) else "checked", "")
+                for _, level in candidates]
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    monkeypatch.setattr(lod_quality, "check", check)
+    said = server.asset_lod(str(game), "mesh", ratios=[.5, .125], quality_check=True, retry=True)
+    # The second attempt can now keep 72 triangles (above the old limit of 50),
+    # but must still reject a duplicate of the new first level at 98.
+    assert requests == [.5, .125, .75, .4375]
+    first, second = project._lods(project.load(game)["assets"]["mesh"])
+    assert first["ratios"] == [first["ratio"], second["ratio"]] == [.75, .4375 if accepted else .125]
+    assert [first["triangles"], second["triangles"]] == [98, 72 if accepted else 18]
+    assert [first["quality"], second["quality"]] == ["checked", "checked" if accepted else "flagged"]
+    assert (game / first["path"]).read_bytes() == _lod_grid(7)
+    assert (game / second["path"]).read_bytes() == _lod_grid(6 if accepted else 3)
+    assert ("Used checked ratio 0.4375" if accepted else "Prefer checked ratio 0.75") in said
+    assert project.audit(game)[1] == []
+
+
 def test_lod_quality_restore_does_not_insert_a_skipped_level_after_retry(game, lod_model, monkeypatch):
     project.place(game, lod_model[0], "mesh")
 
@@ -4076,7 +4108,7 @@ def test_lod_quality_restore_does_not_insert_a_skipped_level_after_retry(game, l
     assert [level["triangles"] for level in rebuilt] == [98, 32]
 
 
-def _moving_grid(*, low=False, skinned=True, animated=True):
+def _moving_grid(*, low=False, skinned=True, animated=True, delayed_bend=False):
     """Two bones, byte weights and a bending grid. The small copy keeps every other row and column."""
     doc, data = glb.split(_lod_grid(4 if low else 8))
     blob = bytearray(data)
@@ -4101,14 +4133,34 @@ def _moving_grid(*, low=False, skinned=True, animated=True):
         bind = add([glb._own({})] * 2, "16f", 5126, "MAT4")
         doc["skins"] = [{"joints": [1, 2], "skeleton": 1, "inverseBindMatrices": bind}]
         attrs["JOINTS_0"] = add([(0, 1 if y else 0, 0, 0) for _, y, _ in points], "4B", 5121, "VEC4")
-        attrs["WEIGHTS_0"] = add([(255 - y * 30, y * 30, 0, 0) for _, y, _ in points],
-                                 "4B", 5121, "VEC4", normalized=True)
+        weights = [255 * (y >= 6) if delayed_bend else y * 30 for _, y, _ in points]
+        attrs["WEIGHTS_0"] = add([(255 - w, w, 0, 0) for w in weights], "4B", 5121, "VEC4", normalized=True)
     if animated:
-        seconds = add([(0,), (1,)], "f", 5126, "SCALAR", min=[0], max=[1])
-        moves = add([(0, 0, 0), (0, 0, 2)], "3f", 5126, "VEC3")
+        times = [(0,), (.5,), (1,)] if delayed_bend else [(0,), (1,)]
+        offsets = [(0, 0, 0), (0, 0, 0), (0, 0, 5)] if delayed_bend else [(0, 0, 0), (0, 0, 2)]
+        seconds = add(times, "f", 5126, "SCALAR", min=[0], max=[1])
+        moves = add(offsets, "3f", 5126, "VEC3")
         doc["animations"] = [{"name": "Lift", "samplers": [{"input": seconds, "output": moves}],
                               "channels": [{"sampler": 0, "target": {"node": 2 if skinned else 0, "path": "translation"}}]}]
     return glb.rebuilt(doc, blob)
+
+
+@pytest.mark.skipif(not os.environ.get("GAME_ASSETS_BLENDER"), reason="set GAME_ASSETS_BLENDER to run the render regression")
+def test_lod_quality_real_blender_bend_only_in_second_pose(tmp_path):
+    # Both meshes are flat until halfway through Lift. The coarse mesh loses
+    # row 5 at the joint, so it starts bending one row too early when Tip moves.
+    jobs = []
+    for name, low in (("original", False), ("coarse", True)):
+        path = tmp_path / f"{name}.glb"
+        path.write_bytes(_moving_grid(low=low, delayed_bend=True))
+        jobs.append({"model": str(path), "out": str(path.with_suffix(".json")), "animated": True})
+    why = convert.run(convert.blender(), "blender_lod.py", jobs, tmp_path)
+    source, copy = [lod_quality._views(job, why) for job in jobs]
+    early = [key for key in source if "45%" in key]
+    assert len(early) == 3
+    assert all(lod_quality._measure(source[key], copy[key])[0] < lod_quality.OUTLINE for key in early)
+    result = lod_quality._compare(source, copy, .25)
+    assert result.status == "flagged" and "silhouette changed" in result.reason and "80%" in result.reason, result.reason
 
 
 @pytest.mark.skipif(not os.environ.get("GAME_ASSETS_BLENDER"), reason="set GAME_ASSETS_BLENDER to run the render regression")

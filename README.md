@@ -308,6 +308,8 @@ Your view turns to what it added, and the editor says what that was, where and h
 
 In Unreal, still models get collision that follows their shape, so you can walk through a door frame. Whether a sound loops depends only on the name of its slot. It does with one of these words in it: `ambient`, `ambience`, `music`, `loop`, `wind`, `rain`, `hum`, `drone`, `campfire`, `river` or `waterfall`. It plays once if `win`, `won`, `lose`, `lost`, `over`, `victory` or `up` comes after that as a word of its own. So `music-cave` loops and `music-victory` doesn't. To change it, use **Looping** on the sound itself.
 
+For a static mesh or a character with lower-detail GLBs, the optional [Unreal LOD plugin](docs/unreal-lod.md) switches the native mesh level during play. This extra plugin needs a C++ build.
+
 ## Without an agent
 The same tool works in a terminal:
 ```

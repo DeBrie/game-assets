@@ -1,0 +1,10 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "FriendlyName": "Game Assets LOD",
+    "Description": "Optional automatic switching between imported mesh levels.",
+    "Category": "Rendering",
+    "Modules": [
+        { "Name": "GameAssetsLOD", "Type": "Runtime", "LoadingPhase": "Default" }
+    ]
+}

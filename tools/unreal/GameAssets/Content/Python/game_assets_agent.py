@@ -658,9 +658,20 @@ def cover_again(thing, old):
 def follow(art, mesh):
     """What shows this slot in the open level gets its new art, also when a still model became an animated one. -> how many"""
     count = 0
+    source_hash = None
     for a in things():
         if not (ours(a) and a.actor_has_tag(SLOT + art["slot"])):
             continue
+        # Repeated placement of the same art keeps per-instance LODs. A replacement
+        # must drop the old controller before the new mesh takes over.
+        if hasattr(unreal, "GameAssetsLODComponent") and (control := a.get_component_by_class(unreal.GameAssetsLODComponent)):
+            original, generated = control.get_editor_property("original"), control.get_editor_property("generated")
+            if original == mesh and generated:
+                source_hash = source_hash or digest(on_disk(mesh.get_path_name().partition(".")[0]))
+                if unreal.EditorAssetLibrary.get_metadata_tag(generated, "GameAssetsSource") == source_hash:
+                    continue
+            if not unreal.GameAssetsLODComponent.configure_actor(a, original, None, [], False, 0):
+                continue  # somebody changed the binding or forced a level
         surfaces = covers(a) if isinstance(a, (unreal.StaticMeshActor, unreal.SkeletalMeshActor)) else []
         if isinstance(a, unreal.StaticMeshActor) and isinstance(mesh, unreal.StaticMesh):
             if a.static_mesh_component.get_editor_property("static_mesh") == mesh:

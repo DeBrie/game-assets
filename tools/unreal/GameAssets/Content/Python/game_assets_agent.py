@@ -23,6 +23,9 @@ SWITCH = "Let my AI agent work in this scene"
 OURS, SLOT = "game_assets", "game_assets_slot:"  # tags on what this tool added
 SKY, OLD_SKY = "game_assets_sky", "game_assets_old_sky"  # the ball with the sky on it, and what was the sky before
 LIGHT = "game_assets_light:"  # on a sky light that was there: how it was
+SHAPES = 16, 16, 200_000  # solid pieces a still model is made of, corners of each, how closely they follow it
+GOES_ON = re.compile(r"(?<![a-z])(ambien(t|ce)|music|loop|wind|rain|hum|drone|campfire|river|waterfall)(?![a-z]|[-_ ]([a-z]+[-_ ])*(win|won|lose|lost|over|victory|up)(?![a-z]))")  # sounds that don't end
+IMPORTS = {"model": 2, "animation": 2, "audio": 2, "voice": 2}  # one up when this file brings a kind in differently: what is there is then imported again
 FAR = 100_000  # cm. What is bigger is a sky or a landscape: no use to frame a picture around it
 UNSEEN = ("WorldDataLayers", "WorldPartitionMiniMap", "WorldPartitionHLOD", "LandscapeStreamingProxy", "Brush", "DefaultPhysicsVolume", "WorldSettings", "LevelBounds", "RecastNavMesh", "AbstractNavData")
 _state = {"box": None, "beat": 0.0, "next": 0.0, "busy": False, "tick": None, "stop": None, "entry": None, "tell": [], "tell_at": 0.0}
@@ -329,15 +332,22 @@ def untouched(folder, made):
 
 
 def bring_in(art, files, get):
-    """The slot's asset. It is imported once, and again when its files are others."""
+    """The slot's asset. It is imported once, and again when its files are others or this tool brings them in better."""
     folder, library = home(art), unreal.EditorAssetLibrary
     print_ = hashlib.sha256("".join(map(digest, sorted(files))).encode()).hexdigest()
     path, known = records()
     old = known.get(folder)
     main = library.load_asset(old["main"]) if old and library.does_asset_exist(old["main"]) else None
-    if main and old["from"] == print_:
+    how = IMPORTS.get(art["kind"], 1)
+    same = main and old["from"] == print_
+    if same and old.get("how", 1) == how:
         return main
-    untouched(folder, old["files"] if old else {})
+    try:
+        untouched(folder, old["files"] if old else {})
+    except No:
+        if same:
+            return main  # the user worked on it: that is worth more than a better import
+        raise
     before = packages(folder)
     try:
         new = get(folder)
@@ -348,7 +358,7 @@ def bring_in(art, files, get):
             library.delete_asset(package)
         raise
     library.save_directory(folder, only_if_is_dirty=True, recursive=True)
-    known[folder] = {"from": print_, "main": new.get_path_name().partition(".")[0], "files": {p: digest(on_disk(p)) for p in sorted(packages(folder)) if on_disk(p).exists()}}
+    known[folder] = {"from": print_, "how": how, "main": new.get_path_name().partition(".")[0], "files": {p: digest(on_disk(p)) for p in sorted(packages(folder)) if on_disk(p).exists()}}
     path.write_text(json.dumps(known, indent=2) + "\n", encoding="utf-8")
     return new
 
@@ -406,6 +416,8 @@ def model(art, files):
             path = f"{mesh.get_path_name().rpartition('/')[0]}/{base}"
             if not unreal.EditorAssetLibrary.does_asset_exist(path):
                 unreal.EditorAssetLibrary.rename_loaded_asset(mesh, path)
+        if isinstance(mesh, unreal.StaticMesh):  # as one solid shape, a door frame would be a wall
+            unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem).set_convex_decomposition_collisions(mesh, *SHAPES)
         return mesh
     return bring_in(art, files, get)
 
@@ -542,7 +554,14 @@ def add(question):
         what = model(art, files)
     elif art["kind"] in ("audio", "voice"):
         file = next((f for end in (".wav", ".ogg", ".flac", ".mp3") for f in files if f.suffix.lower() == end), files[0])
-        what = bring_in(art, files, lambda folder: plain(file, folder, art["slot"].rpartition("/")[2]))
+
+        def get(folder):
+            name = art["slot"].rpartition("/")[2]
+            sound = plain(file, folder, name)
+            if sound and GOES_ON.search(name):
+                sound.set_editor_property("looping", True)
+            return sound
+        what = bring_in(art, files, get)
     else:
         raise No(f"Art of the kind {art['kind']} doesn't go in a level in Unreal by itself. Use it in a material or a widget.")
     made = []
@@ -563,7 +582,7 @@ def add(question):
     show_user(made)
     says, folder = "Added to the level, not saved yet", what.get_path_name().rpartition("/")[0]
     if isinstance(what, unreal.SoundWave):
-        says += ". The game has to start the sound (Play on its audio component)"
+        says += ". The game has to start the sound (Play on its audio component)" + (". It goes on until the game stops it" if what.get_editor_property("looping") else "")
     elif isinstance(what, unreal.SkeletalMesh) and (clips := [a.get_name() for a in assets(folder, unreal.AnimSequence)]):
         says += f". Its animations are in {folder}: {', '.join(clips[:30])}"
     if followed:
@@ -711,7 +730,7 @@ def surround(art, files, taken):
         dome.set_actor_scale3d(unreal.Vector(4000, 4000, 4000))  # 2 km to each side
         shape = dome.static_mesh_component
         shape.set_material(0, material)
-        shape.set_collision_enabled(unreal.CollisionEnabled.NO_COLLISION)
+        shape.set_collision_profile_name("NoCollision")  # only turned off, it is back as soon as the game starts, and throws everyone out of the level
         shape.set_editor_property("cast_shadow", False)
         light = next((a for a in level if isinstance(a, unreal.SkyLight)), None) or put(unreal.SkyLight, art, taken)
         glow = light.light_component

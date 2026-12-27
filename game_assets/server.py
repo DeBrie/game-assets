@@ -47,9 +47,9 @@ Don't leave grey boxes or build stand-in art in code when something here fits.
    A character without the moves the game needs? Pass moves=<id of an animation asset> and clips="Walk_Loop, Sword_Attack": they are fitted to its body.
    The set stops looking like one? asset_audit lists those reasons: find the piece picked for another one.
 5. asset_finalize swaps in the final art at the same path, so no code changes. It says when a sprite or model would float or sink: ask the user, then feet=true. asset_audit lists the placeholders still left; asset_remove takes out one the game no longer needs.
-   For heavy GLBs seen at a distance, especially in web games, asset_lod makes a lighter copy with glTF Transform.
-   With Blender installed, pass compare=true to check the result. Use the original up close. After asset_finalize, regenerate the copy from the final model. Skip it when the engine already handles LODs.
-   Web games can look up <slot>.lod1 in asset-paths.json. asset_atlas packs textures into a copy for fewer draws.
+   For heavy GLBs seen at a distance, especially in web games, asset_lod makes lighter copies with glTF Transform. Pass ratios=[0.75, 0.5, 0.25] for several levels.
+   With Blender installed, pass compare=true to check the result. Use the original up close. After asset_finalize, regenerate the levels from the final model. Skip it when the engine already handles LODs.
+   Web games can look up <slot>.lod1, <slot>.lod2 and so on in asset-paths.json. asset_atlas packs textures into a copy for fewer draws.
 
 The user has the game open in Unity, Godot or Unreal, or a scene in Blender, and wants the art in the scene, not only in the project ("put three barrels by the door")? scene_look shows what is there and where, scene_add puts a slot's art in it,
 scene_change moves, turns, scales or takes out what was added. Look again afterwards: does it stand on the floor, face the right way and fit in size?
@@ -1219,23 +1219,33 @@ def _placed(project, asset_id, slot, format, resolution, replace, option, why, m
 
 @tool(destructive=True)
 def asset_lod(project: Project, slot: Slot,
-              ratio: Annotated[float, Field(gt=0, lt=1, description="Target fraction of triangles to keep; the error limit may leave more.")] = 0.5,
+              ratio: Annotated[float | None, Field(gt=0, lt=1, description="Target fraction of triangles to keep for one level. Defaults to 0.5.")] = None,
               option: Option = "",
-              compare: Annotated[bool, _about("Return a side-by-side picture of the original and the LOD at the same scale using Blender.")] = False):
-    """Make or regenerate one lower-detail GLB beside a GLB placeholder or final model using the optional glTF Transform CLI.
+              compare: Annotated[bool, _about("Show the original and every saved level at the same scale using Blender.")] = False,
+              ratios: Annotated[list[float] | None, _about("Instead of ratio, give descending fractions between 0 and 1, e.g. [0.75, 0.5, 0.25].")] = None):
+    """Replace the set of lower-detail GLBs beside a GLB placeholder or final model using the optional glTF Transform CLI.
+    Each level starts from the original. The error limit may leave more triangles. Levels without further savings are skipped.
     Supports static meshes, node animations and skins with up to four weights per vertex. Check clips in motion before switching.
     Checks that KHR_texture_transform settings and UV set selections survive simplification.
-    Writes the derivative and its manifest entry, never the original or its credits. Does not go online.
-    The game can load this file for the distant view; this tool does not change game code."""
+    Writes the copies and their manifest entries, never the original or its credits. Does not go online or change game code."""
+    if ratios is not None and ratio is not None:
+        raise AssetError("Give either ratio or ratios, not both.")
+    if ratios is None:
+        ratios = [0.5 if ratio is None else ratio]
     models = [] if compare else None
-    rel, before, after, credit = games.make_lod(games.root_of(project), f"{option}/{slot}" if option else slot, ratio, models=models)
-    out = f"Wrote {rel}: {before:,} → {after:,} triangles. The full-detail model and credits are unchanged."
+    levels, skipped, credit = games.make_lods(games.root_of(project), f"{option}/{slot}" if option else slot, ratios, models=models)
+    before = levels[0]["original_triangles"]
+    out = "\n".join(f"Wrote {level['path']}: {before:,} → {level['triangles']:,} triangles "
+                    f"(target {level['ratio']}), {level['original_bytes']:,} → {level['bytes']:,} bytes." for level in levels)
+    if skipped:
+        out += f"\nSkipped {', '.join(map(str, skipped))} because there were no further triangle savings."
+    out += " The full-detail model and credits are unchanged."
     out += lod.advice(before)
     if credit:
         out += "\nKeep its existing credit and note that the mesh was simplified when you distribute the lower-detail version."
     if compare:
         try:
-            png = preview.lod_comparison(*models, before, after)
+            png = preview.lod_comparison(models, [before, *(level["triangles"] for level in levels)])
         except (AssetError, OSError, ValueError) as error:
             return f"{out} Comparison unavailable. {error}"
         return [out, Image(data=png, format="png")]

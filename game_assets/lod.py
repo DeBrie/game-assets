@@ -121,6 +121,10 @@ def advice(triangles):
     return ""
 
 
+class NoReduction(AssetError):
+    """A tighter target may still help, unlike a failed or unsafe export."""
+
+
 def simplify(data, ratio):
     """Return simplified GLB bytes and achieved triangle counts; do not touch the project."""
     before, original_placement, original_rig = _inspect(data)
@@ -147,5 +151,5 @@ def simplify(data, ratio):
     if original_placement != placement:
         raise AssetError("Simplification changed KHR_texture_transform or its UV sets. No LOD was saved.")
     if sum(after) >= sum(before):
-        raise AssetError("Simplification did not reduce the triangle count within the error limit. No LOD was saved." + advice(sum(before)))
+        raise NoReduction("Simplification did not reduce the triangle count within the error limit. No LOD was saved." + advice(sum(before)))
     return rig_lod.preserve(data, result, original_rig, rig), sum(before), sum(after)

@@ -114,9 +114,9 @@ def _paths(data):
         folder = f"{base}/options/{option}/" if option else f"{base}/"
         paths = out.setdefault(folder + PATHS, {})
         paths[slot] = [rel.removeprefix(folder) for rel in original_files(a)]
-        if "lod" in a:
+        for i, level in enumerate(_lods(a), 1):
             # Dots cannot occur in a slot. Keep the original file list unchanged for existing loaders.
-            paths[f"{slot}.lod1"] = [a["lod"]["path"].removeprefix(folder)]
+            paths[f"{slot}.lod{i}"] = [level["path"].removeprefix(folder)]
     return out
 
 
@@ -205,6 +205,8 @@ def _moved(entry, moves):
     for kind in ("lod", "atlas"):
         if derived := entry.get(kind):
             moved[kind] = derived | {"path": moves[derived["path"]]}
+    if extra := entry.get("additional_lods"):
+        moved["additional_lods"] = [level | {"path": moves[level["path"]]} for level in extra]
     return moved
 
 
@@ -484,9 +486,16 @@ def _unchanged(root, entry, slot, stays=False):
             raise AssetError(f"{rel} (slot {slot}) was changed by hand since it was placed. Look at it first; nothing was replaced.")
 
 
+def _lods(entry):
+    """The first level stays in the original single-copy record."""
+    return [entry["lod"], *entry.get("additional_lods", [])] if "lod" in entry else []
+
+
 def original_files(entry):
     """The slot's own files, excluding optional copies that can be made again."""
-    copies = {entry[k]["path"] for k in ("lod", "atlas") if k in entry}
+    copies = {level["path"] for level in _lods(entry)}
+    if "atlas" in entry:
+        copies.add(entry["atlas"]["path"])
     return [rel for rel in entry["files"] if rel not in copies]
 
 
@@ -862,7 +871,7 @@ def place(root, asset_id, slot, fmt="", resolution="1k", replace=False, why="", 
 
 
 @exclusive
-def _model_copy(root, slot, kind, suffix, build):
+def _model_copies(root, slot, kind, build):
     """Build from the original, even when the slot already has other optional copies."""
     data = load(root)
     entry = data["assets"].get(slot)
@@ -885,42 +894,108 @@ def _model_copy(root, slot, kind, suffix, build):
     if not source.is_file():
         raise AssetError(f"{original} is missing. Restore it before making a copy.")
     _unchanged(root, entry, slot)
-    rel = original.removesuffix(".glb") + suffix
-    target = inside(root, rel)
-    managed = entry.get(kind, {}).get("path") == rel and rel in entry["files"]
 
-    def check_target():
-        if (root / rel).is_symlink() or (target.exists() and not managed):
+    def path(i):
+        suffix = f".lod{i}.glb" if kind == "lod" else ".atlas.glb"
+        return original.removesuffix(".glb") + suffix
+
+    if kind == "lod":
+        previous = _lods(entry)
+    else:
+        previous = [entry["atlas"]] if "atlas" in entry else []
+    managed = set()
+    for i, record in enumerate(previous, 1):
+        rel = record["path"]
+        if rel != path(i) or rel not in entry["files"]:
+            raise AssetError(f"Slot {slot} has inconsistent {kind} paths. Nothing was changed.")
+        managed.add(rel)
+
+    def check_target(rel):
+        if (root / rel).is_symlink() or (inside(root, rel).exists() and rel not in managed):
             raise AssetError(f"{rel} already exists and is not a managed copy. Nothing was changed.")
 
-    check_target()
-    result, details = build(source.read_bytes())
-    if result is None:
-        return None, details, entry.get("credit", "")
+    check_target(path(1))
+    copies, report = build(source.read_bytes())
+    if not copies:
+        return [], report, entry.get("credit", "")
     if not source.is_file():
         raise AssetError(f"{original} disappeared. No copy was saved.")
     _unchanged(root, entry, slot)
-    check_target()
-    entry["files"][rel] = hashlib.sha256(result).hexdigest()
-    entry[kind] = {"path": rel} | details
-    with all_or_nothing(root, [rel]):
-        net.write_atomic(target, result)
+    files, records = {}, []
+    for i, (result, details) in enumerate(copies, 1):
+        rel = path(i)
+        files[rel] = result
+        records.append({"path": rel} | details)
+    for rel in managed | files.keys():
+        check_target(rel)
+    gone = managed - files.keys()
+    obsolete = [rel + end for rel in gone for end in ("", ".meta")]
+    if any((root / rel).is_symlink() for rel in obsolete):
+        raise AssetError(f"Slot {slot} has a linked file. Nothing was changed.")
+    for rel in gone:
+        del entry["files"][rel]
+    entry[kind] = records[0]
+    if kind == "lod":
+        if len(records) > 1:
+            entry["additional_lods"] = records[1:]
+        else:
+            entry.pop("additional_lods", None)
+    with all_or_nothing(root, [*files, *obsolete]):
+        for rel, result in files.items():
+            net.write_atomic(inside(root, rel), result)
+            entry["files"][rel] = hashlib.sha256(result).hexdigest()
+        for rel in obsolete:
+            inside(root, rel).unlink(missing_ok=True)
         if kind == "lod" and data["style"]["engine"] == "web":
             _save_paths(root, data)
         _save_manifest(root, data)
-    return rel, details, entry.get("credit", "")
+    return records, report, entry.get("credit", "")
+
+
+def make_lods(root, slot, ratios, *, models=None):
+    """Build every level from the same source and replace the old set in one step."""
+    if not ratios or any(not isinstance(r, (int, float)) or not 0 < r < 1 for r in ratios):
+        raise AssetError("Give at least one ratio, each greater than 0 and less than 1.")
+    if any(a <= b for a, b in zip(ratios, ratios[1:])):
+        raise AssetError("Give distinct ratios in descending order, for example [0.75, 0.5, 0.25].")
+
+    def build(data):
+        copies, skipped = [], []
+        last_count = None
+        for ratio in ratios:
+            try:
+                result, before, after = lod.simplify(data, ratio)
+            except lod.NoReduction as error:
+                if not copies and ratio == ratios[-1]:
+                    if len(ratios) == 1:
+                        raise
+                    raise AssetError(f"No savings at ratios {ratios}. {error}") from error
+                skipped.append(ratio)
+                continue
+            except AssetError as error:
+                if len(ratios) == 1:
+                    raise
+                raise AssetError(f"Failed at ratio {ratio}. {error}") from error
+            if last_count is not None and after >= last_count:
+                skipped.append(ratio)
+                continue
+            last_count = after
+            copies.append((result, {"ratio": ratio, "original_triangles": before, "triangles": after,
+                                    "original_bytes": len(data), "bytes": len(result), "modified": "Mesh simplified"}))
+        if len(ratios) > 1:
+            copies[0][1]["ratios"] = ratios  # include skipped requests for asset_restore
+        if models is not None:  # render these bytes after the project lock is released
+            models.append(data)
+            models.extend(result for result, _ in copies)
+        return copies, skipped
+
+    return _model_copies(root, slot, "lod", build)
 
 
 def make_lod(root, slot, ratio=0.5, *, models=None):
     """Make a lower-detail copy of a placed placeholder or final model."""
-    def build(data):
-        result, before, after = lod.simplify(data, ratio)
-        if models is not None:  # render these bytes after the project lock is released
-            models.extend((data, result))
-        return result, {"ratio": ratio, "original_triangles": before, "triangles": after, "modified": "Mesh simplified"}
-
-    rel, details, credit = _model_copy(root, slot, "lod", ".lod1.glb", build)
-    return rel, details["original_triangles"], details["triangles"], credit
+    [level], _, credit = make_lods(root, slot, [ratio], models=models)
+    return level["path"], level["original_triangles"], level["triangles"], credit
 
 
 def make_atlas(root, slot, *, join_meshes=False):
@@ -928,13 +1003,15 @@ def make_atlas(root, slot, *, join_meshes=False):
     def build(data):
         result, details = atlas.pack(data, join_meshes=join_meshes)
         if details["draws"] >= details["original_draws"] and details["bytes"] >= details["original_bytes"]:
-            return None, details
+            return [], details
         modified = "Textures packed into atlases: " + ", ".join(details["maps"])
         if join_meshes and details["mesh_draw_savings"]:
             modified += ". Joined meshes"
-        return result, details | {"modified": modified}
+        details = details | {"modified": modified}
+        return [(result, details)], details
 
-    return _model_copy(root, slot, "atlas", ".atlas.glb", build)
+    copies, details, credit = _model_copies(root, slot, "atlas", build)
+    return copies[0]["path"] if copies else None, details, credit
 
 
 @exclusive
@@ -1315,8 +1392,11 @@ def restore(root):
         if slot in failed:
             continue
         hints = []
-        if (derived := entry.get("lod")) and not inside(root, derived["path"]).exists():
-            hints.append(f"Run asset_lod with ratio={derived['ratio']} to regenerate {derived['path']}.")
+        missing = [level["path"] for level in _lods(entry) if not inside(root, level["path"]).is_file()]
+        if missing:
+            first = entry["lod"]
+            setting = f"ratios={first['ratios']}" if "ratios" in first else f"ratio={first['ratio']}"
+            hints.append(f"Run asset_lod with {setting} to regenerate {', '.join(missing)}.")
         if (derived := entry.get("atlas")) and not inside(root, derived["path"]).exists():
             option = " with join_meshes=true" if derived.get("join_meshes") else ""
             hints.append(f"Run asset_atlas{option} to regenerate {derived['path']}.")

@@ -184,17 +184,29 @@ simplify the model, since a game might show many copies at once.
 Install the optional [glTF Transform CLI](https://gltf-transform.dev/cli) with `npm install --global @gltf-transform/cli`
 and make sure `gltf-transform` is on the MCP server's PATH. Then ask your agent for a lighter copy of a model, or call `asset_lod(project=..., slot="tree-oak", ratio=0.5)`
 on a GLB placeholder or a final model recorded by `asset_finalize`. This generates one `tree-oak.lod1.glb` beside `tree-oak.glb`.
-Keep using the original up close and load the simplified file farther away. No decoder or engine changes are added.
+The default ratio is `0.5`. Keep using the original up close and load the simplified file farther away.
+
+For several distances, use `ratios` in place of `ratio` and give the fractions in descending order.
+
+```python
+asset_lod(project=..., slot="tree-oak", ratios=[0.75, 0.5, 0.25], compare=True)
+```
+
+Each level starts from the original. The tool skips any target that saves no more triangles than the
+last saved level. It numbers the remaining copies consecutively from `.lod1.glb` and reports the target,
+triangle count and file size for each. A successful call replaces the whole set, so requesting one level
+again removes the higher numbered copies. If generation fails or no target helps, the previous set stays in place.
 
 In web games, `asset-paths.json` keeps `"tree-oak": ["models/tree-oak.glb"]` and adds
-`"tree-oak.lod1": ["models/tree-oak.lod1.glb"]`. For a style option, read that option's list.
+`"tree-oak.lod1": ["models/tree-oak.lod1.glb"]`, then `tree-oak.lod2` and so on for any further copies.
+For a style option, read that option's list.
 Use the original when the extra key is absent. The game decides when to switch.
 
 With Blender installed, pass `compare=True` to see the original and simplified models side by side,
-with their triangle counts. Both use the same camera and scale. Look for changes to the silhouette or
+with their triangle counts. All use the same camera and scale. Look for changes to the silhouette or
 missing parts before switching. Colors painted on the model can smear when many triangles go, like dark
 trousers running into a red shirt: keep more of them, with `ratio=0.75`. This picture is returned in the reply. If Blender is missing or cannot
-render the pair, you still get the simplified GLB.
+render the comparison, you still get the simplified files.
 
 The glTF Transform error limit is `0.01` for static models and `0.015` for models with skins or
 animation clips. This limit can leave more triangles than the requested ratio. The tool reports the
@@ -214,9 +226,9 @@ load the new slot's `.lod1.glb` path. The original FBX and its path stay as they
 each transformed map's offset, rotation, scale and UV sets against the original. If the simplifier changes
 or drops a transform, it leaves any previous copy in place. Texture atlasing still skips this extension.
 
-The copy shares the original's license record. Replacing, finalizing or removing a slot removes its old copy.
+All copies share the original's license record. Replacing, finalizing or removing a slot removes its old copies.
 After finalizing, run `asset_lod` again to simplify the new model. The tool leaves your source file and credits alone.
-If the copy goes missing, run `asset_lod` again after restoring the original.
+If a copy goes missing, `asset_restore` tells you which ratios to pass to `asset_lod` after restoring the original.
 Keep the original attribution where required, and note the mesh simplification when distributing that derivative.
 
 ### Optional texture atlases

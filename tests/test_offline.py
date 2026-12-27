@@ -3506,6 +3506,21 @@ def test_lod_rejects_fbx_without_changing_the_slot(game, library, monkeypatch):
     assert project.load(game) == snapshot and (game / path).read_bytes() == b"Kaydara FBX Binary"
 
 
+def test_lod_takes_weights_that_an_exporter_rounded(monkeypatch):
+    def rounded(low, off):
+        doc, blob = glb.split(_moving_grid(low=low))
+        attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+        rows = [(w[0] - off, *w[1:]) for w in glb._values(doc, blob, attrs["WEIGHTS_0"])]
+        attrs["WEIGHTS_0"] = len(doc["accessors"])
+        doc["accessors"].append({"bufferView": len(doc["bufferViews"]), "componentType": 5126, "type": "VEC4", "count": len(rows)})
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": 16 * len(rows)})
+        return glb.rebuilt(doc, blob + b"".join(struct.pack("<4f", *row) for row in rows))
+    _return_lod(monkeypatch, rounded(True, 0.0002))
+    assert lod.simplify(rounded(False, 0.0002), 0.5)[1:] == (128, 32)
+    with pytest.raises(AssetError, match="invalid joints or weights"):
+        lod.simplify(rounded(False, 0.01), 0.5)
+
+
 @pytest.mark.parametrize("damage, reason", [("joint", "invalid joints"), ("sparse", "dense accessors"),
                                             ("index", "out-of-range"), ("lost", "joint coverage")])
 def test_lod_rejects_unsafe_skinned_geometry(monkeypatch, damage, reason):

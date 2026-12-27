@@ -101,8 +101,9 @@ def _vertices(doc, blob, part, limit):
                 or not (w["componentType"] == 5126 or w["componentType"] in (5121, 5123) and w.get("normalized"))):
             raise ValueError
         joints, weights = (glb._values(doc, blob, attrs[k]) for k in ("JOINTS_0", "WEIGHTS_0"))
+        # Exporters round weights, and engines normalize them. Real characters are off by up to 0.0002.
         for i, (js, ws) in enumerate(zip(joints, weights, strict=True)):
-            if max(js) >= limit or min(ws) < 0 or not math.isclose(sum(ws), 1, abs_tol=1e-5):
+            if max(js) >= limit or min(ws) < 0 or not math.isclose(sum(ws), 1, abs_tol=1e-3):
                 raise AssetError("A skinned mesh has invalid joints or weights. Repair the rig before making an LOD.")
             if i in used:
                 bones.update(j for j, w in zip(js, ws) if w)

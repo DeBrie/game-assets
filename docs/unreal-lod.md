@@ -13,6 +13,10 @@ static and skeletal mesh actors. The regular Game Assets editor add-on still wor
    `import game_assets_lod as lod`, then `print(lod.configure())`. Save the level.
    Check the imported levels in the generated mesh's editor and try Play in Editor.
 
+**If Nanite is enabled**, you can skip step 3. Unreal can enable Nanite automatically when
+importing a static mesh. Nanite already manages detail, so `lod.configure()` explains why it
+skipped the mesh and leaves Nanite enabled.
+
 ## Adjust or remove
 
 - `print(lod.inspect())` shows the original mesh, generated mesh, thresholds and hysteresis.
@@ -23,6 +27,9 @@ static and skeletal mesh actors. The regular Game Assets editor add-on still wor
   Give one distance per copy. The margin defaults to 10% in either mode.
 - Run configure again after regenerating the GLBs. Existing instances keep their last imported
   levels until refreshed. If a level is missing or its hash changed, refreshing restores the original.
+- If a lighter level lost its material with an earlier version, run `lod.configure()` again with
+  your usual thresholds. Unreal uses the filename to identify unnamed glTF materials. The importer
+  now uses the original GLB name for every level and leaves the source files untouched.
 - `lod.remove()` restores the mesh and removes the component. Undo works on the actor.
   Saved meshes under `/Game/GameAssetsLOD` can be shared across actors and remain available for Undo.
   Commit those assets with the level. Delete unused ones through the Content Browser after checking references.

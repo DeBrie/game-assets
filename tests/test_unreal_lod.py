@@ -80,6 +80,8 @@ def test_unreal_setup(lod, tmp_path, monkeypatch, moving):
 
     def append(mesh, index, filename):
         assert mesh != source and mesh.count == index
+        # Unreal derives unnamed material slots from the GLB filename.
+        assert Path(filename).name == "hero.glb"
         imports.append(Path(filename).read_bytes())
         if fail and index == 2:
             return False
@@ -102,17 +104,26 @@ def test_unreal_setup(lod, tmp_path, monkeypatch, moving):
                 LevelEditorSubsystem=Object(is_in_play_in_editor=lambda: False), get_editor_subsystem=lambda cls: cls)
     monkeypatch.setitem(sys.modules, "unreal", ue)
     monkeypatch.setitem(sys.modules, "game_assets_agent", agent)
-    for enabled, count in [(True, 1), (False, 2)]:
-        source.nanite_settings.enabled, source.count = enabled, count
-        with pytest.raises(ValueError, match="Nanite"):
-            lod.configure()
+    source.nanite_settings.enabled = True
+    with pytest.raises(ValueError, match="Nanite.*already manages"):
+        lod.configure()
+    assert source.nanite_settings.enabled and actor.control is None
+    source.nanite_settings.enabled = False
+    source.count = 2
+    with pytest.raises(ValueError, match="existing LODs"):
+        lod.configure()
     source.count = 1
     assert not made and not imports
     with pytest.raises(ValueError, match="lod2"):
         lod.configure()
     assert not made and not actor.control
     fail = False
+    # A refresh must bypass meshes cached before the material fix, even with unchanged GLBs.
+    old_key = hashlib.sha256((source.path + "hash" + "".join(files.values())).encode()).hexdigest()
+    old_path = f"/Game/GameAssetsLOD/Hero_{old_key[:16]}"
+    made[old_path] = Object(path=old_path, count=3, GameAssetsLevels=old_key)
     assert lod.configure()["coverage"] == [0.25, 0.125]
+    assert actor.control.generated != made[old_path]
     assert lod.configure(distances_cm=[1000, 2000])["distances_cm"] == [1000, 2000]
     root.forced_lod_model = 1
     with pytest.raises(ValueError, match="forced"):
@@ -122,7 +133,7 @@ def test_unreal_setup(lod, tmp_path, monkeypatch, moving):
     with pytest.raises(ValueError, match="manually"):
         lod.configure()
     root.static_mesh = actor.control.generated
-    assert len(made) == 1 and source.count == 1
+    assert len(made) == 2 and source.count == 1
     assert imports == [b"hero.lod1.glb", b"hero.lod2.glb"] * 2
     lod.remove()
     assert actor.control is None

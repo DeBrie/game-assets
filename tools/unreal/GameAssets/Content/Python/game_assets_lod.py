@@ -46,7 +46,10 @@ def thresholds(count, coverage, distances_cm, hysteresis):
 def build(unreal, source, paths, files, editor, source_hash):
     """Finish and save a separate mesh before touching the level. Copies can be shared by actors."""
     library = unreal.EditorAssetLibrary
-    signature = hashlib.sha256((source.get_path_name() + source_hash + "".join(files[p] for p in paths)).encode()).hexdigest()
+    # Interchange names unnamed material slots after the file. Match LOD 0 and
+    # include that name in the key so a refresh skips copies built with .lodN names.
+    filename = paths[0].name
+    signature = hashlib.sha256((source.get_path_name() + source_hash + filename + "".join(files[p] for p in paths)).encode()).hexdigest()
     package = f"/Game/GameAssetsLOD/{source.get_name()}_{signature[:16]}"
     if library.does_asset_exist(package):
         existing = library.load_asset(package)
@@ -59,9 +62,9 @@ def build(unreal, source, paths, files, editor, source_hash):
         raise ValueError("Unreal could not duplicate the original mesh.")
     try:
         with TemporaryDirectory(prefix="game-assets-lod-") as folder:
+            target = Path(folder) / filename  # import_level finishes before we write the next level
             for index, file in enumerate(paths[1:], 1):
                 # Apply the same bone and attachment corrections as the main import.
-                target = Path(folder) / file.name
                 data = file.read_bytes()
                 if hashlib.sha256(data).hexdigest() != files[file]:
                     raise ValueError(f"{file.name} changed during import.")
@@ -146,10 +149,12 @@ def configure(*, coverage=None, distances_cm=None, hysteresis=0.1):
             or known.get("from") != hashlib.sha256(entry["files"][paths[0]].encode()).hexdigest()):
         raise ValueError("The placed model has changed. Add it again before configuring LODs.")
     agent.untouched(folder, known["files"])
+    if source.get_editor_property("nanite_settings").get_editor_property("enabled"):
+        raise ValueError("Nanite is enabled and already manages detail for this mesh. No separate LODs are needed.")
     editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem if still else unreal.SkeletalMeshEditorSubsystem)
     automatic = str(source.get_editor_property("lod_group")) not in ("None", "") if still else source.get_editor_property("lod_settings")
-    if automatic or editor.get_lod_count(source) != 1 or source.get_editor_property("nanite_settings").get_editor_property("enabled"):
-        raise ValueError("Kept the model's existing LODs, group or Nanite settings.")
+    if automatic or editor.get_lod_count(source) != 1:
+        raise ValueError("Kept the model's existing LODs or LOD group.")
     if actor.root_component.get_editor_property("forced_lod_model"):
         raise ValueError("Kept the manually forced LOD.")
     if len(paths) > 8:

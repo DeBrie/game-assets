@@ -3346,7 +3346,7 @@ def _moving_grid(*, low=False, skinned=True, animated=True):
         doc["scenes"][0]["nodes"].append(1)
         bind = add([glb._own({})] * 2, "16f", 5126, "MAT4")
         doc["skins"] = [{"joints": [1, 2], "skeleton": 1, "inverseBindMatrices": bind}]
-        attrs["JOINTS_0"] = add([(0, 1, 0, 0)] * len(points), "4B", 5121, "VEC4")
+        attrs["JOINTS_0"] = add([(0, 1 if y else 0, 0, 0) for _, y, _ in points], "4B", 5121, "VEC4")
         attrs["WEIGHTS_0"] = add([(255 - y * 30, y * 30, 0, 0) for _, y, _ in points],
                                  "4B", 5121, "VEC4", normalized=True)
     if animated:
@@ -3501,6 +3501,78 @@ def test_lod_rejects_unsafe_skinned_geometry(monkeypatch, damage, reason):
     _fake_lod(monkeypatch, glb.rebuilt(doc, data))
     with pytest.raises(AssetError, match=reason):
         lod.simplify(_moving_grid(), 0.5)
+
+
+def _split_moving_grid(*, low=False):
+    """Two skinned meshes draw opposite halves of one interleaved vertex stream."""
+    doc, blob = glb.split(_moving_grid(low=low))
+    [part] = doc["meshes"][0]["primitives"]
+    attrs = part["attributes"]
+    positions, uvs = (glb._values(doc, blob, attrs[k]) for k in ("POSITION", "TEXCOORD_0"))
+    vertices = b"".join(struct.pack("<5f", *p, *uv) for p, uv in zip(positions, uvs, strict=True))
+    for name, offset in (("POSITION", 0), ("TEXCOORD_0", 12)):
+        doc["accessors"][attrs[name]].update(bufferView=len(doc["bufferViews"]), byteOffset=offset)
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(vertices),
+                               "byteStride": 20, "target": 34962})
+
+    # Both index accessors use the same view. The second starts halfway through the uint16 indices.
+    indices = doc["accessors"][part["indices"]]
+    indices["count"] //= 2
+    other = {"attributes": attrs.copy(), "indices": len(doc["accessors"]), "material": 1}
+    doc["accessors"].append(indices | {"byteOffset": 2 * indices["count"]})
+    doc["materials"].append({"name": "Blue", "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}})
+    doc["meshes"].append({"primitives": [other]})
+    doc["scenes"][0]["nodes"].append(len(doc["nodes"]))
+    doc["nodes"].append({"mesh": 1, "skin": 0})
+    return glb.rebuilt(doc, blob + vertices)
+
+
+@pytest.fixture
+def shared_lod(game, library, monkeypatch):
+    library("split-grid", {"LICENSE": "CC0", "bending.glb": _split_moving_grid()})
+    [asset] = sources.SOURCES["library"].search("bending", "model")
+    project.place(game, asset.id, "hero")
+    _fake_lod(monkeypatch, _split_moving_grid(low=True))
+    path, before, after, _ = project.make_lod(game, "hero")
+    assert (before, after) == (128, 32)
+    return (game / path).read_bytes()
+
+
+def test_lod_preserves_shared_interleaved_meshes(shared_lod):
+    doc, blob = glb.split(shared_lod)
+    source = glb.document(_split_moving_grid())
+    assert doc["scenes"] == source["scenes"] and doc["nodes"] == source["nodes"]
+    assert doc["materials"] == source["materials"]
+    first, second = [mesh["primitives"][0] for mesh in doc["meshes"]]
+    assert [first["material"], second["material"]] == [0, 1]
+    attrs = first["attributes"]
+    assert attrs == second["attributes"]
+    pos, uv = (doc["accessors"][attrs[k]] for k in ("POSITION", "TEXCOORD_0"))
+    assert pos["bufferView"] == uv["bufferView"]
+    assert doc["bufferViews"][pos["bufferView"]]["byteStride"] == 20
+    left, right = (doc["accessors"][p["indices"]] for p in (first, second))
+    assert left["bufferView"] == right["bufferView"]
+
+    # Compare every decoded stream against the simple grid with separate attributes and one index list.
+    ref, data = glb.split(_moving_grid(low=True))
+    [grid] = ref["meshes"][0]["primitives"]
+    for name, index in grid["attributes"].items():
+        assert glb._values(doc, blob, attrs[name]) == glb._values(ref, data, index)
+    indices = glb._values(ref, data, grid["indices"])
+    assert glb._values(doc, blob, first["indices"]) == indices[:len(indices) // 2]
+    assert glb._values(doc, blob, second["indices"]) == indices[len(indices) // 2:]
+
+
+def test_lod_rejects_one_mesh_drawing_the_other_half(game, shared_lod, monkeypatch):
+    # All indices remain in range and the vertex buffer is untouched. Only the second draw is wrong.
+    doc, blob = glb.split(shared_lod)
+    [second] = doc["meshes"][1]["primitives"]
+    doc["accessors"][second["indices"]]["byteOffset"] = 0
+    _fake_lod(monkeypatch, glb.rebuilt(doc, blob))
+    before = {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
+    with pytest.raises(AssetError, match="vertex attributes"):
+        project.make_lod(game, "hero")
+    assert {p: p.read_bytes() for p in game.rglob("*") if p.is_file()} == before
 
 
 def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):

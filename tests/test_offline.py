@@ -1556,6 +1556,97 @@ def test_credit_art_needs_the_projects_yes_and_its_line_is_written(library, game
     assert project.filters_of(project.load(game)["style"]) == {}
 
 
+def test_final_art_keeps_the_credit_it_owes(library, game, monkeypatch):
+    credit_art(library, monkeypatch)
+    server.project_style(str(game), credit=True)
+    project.place(game, f"library:a:{SHEET}", "oak")
+    checked = project.load(game)["assets"]["oak"]["license_check"]
+    art, page = game / "new.png", "https://example.org/oak"
+    base = f'"Oak" by Sam Lee ({page}), CC BY 4.0: https://creativecommons.org/licenses/by/4.0/'
+    shown = lambda: (game / project.CREDITS).read_text().partition("## Credits the game must show")[2]
+    # a lighter copy of the same work, twice: one line, which says once that it was changed
+    for i in range(2):
+        art.write_bytes(b"lighter %d" % i)
+        out = server.asset_finalize(str(game), "oak", str(art), "Sam Lee", "CC-BY-4.0", f"made smaller from {page}/", "Oak, lighter")
+        assert "asks for credit" in out and shown().count("\n- ") == 1 and f"- {base} (changed for this game)\n" in shown()
+    assert project.load(game)["assets"]["oak"]["license_check"] == checked
+    # another work, whose address only begins the same
+    art.write_bytes(b"other")
+    server.asset_finalize(str(game), "oak", str(art), "Ann", "CC BY 3.0", page + ".html", "Elm")
+    line = f'- "Elm" by Ann ({page}.html), CC BY 3.0: https://creativecommons.org/licenses/by/3.0/\n'
+    assert line in shown() and "Sam Lee" not in shown()
+    # a game whose line was lost by an older version gets it back
+    data = json.loads((game / project.MANIFEST).read_text())
+    del data["assets"]["oak"]["credit"]
+    (game / project.MANIFEST).write_text(json.dumps(data))
+    assert line[2:-1] in server.asset_audit(str(game))
+    # a license that can't be written as a line is told, and art that owes nothing says nothing
+    server.asset_finalize(str(game), "oak", str(art), "Ann", "CC BY 4.0", page + ".html", "Elm")  # the user got it wrong before
+    assert "CC BY 4.0" in shown() and "CC BY 3.0" not in shown() and "changed for this game" not in shown()
+    art.write_bytes(b"other, lighter")  # a changed copy of art that was final already
+    server.asset_finalize(str(game), "oak", str(art), "Ann", "CC BY 4.0", page + ".html", "Elm")
+    assert shown().endswith("by/4.0/ (changed for this game)\n")
+    assert "No credit line was written" in server.asset_finalize(str(game), "oak", str(art), "Bo", "CC-BY", page + "-3")
+    assert "credit" not in server.asset_finalize(str(game), "oak", str(art), "Ann", "owned by the studio", "drawn by hand")
+    assert not shown()
+
+
+@pytest.mark.parametrize("text, same", [
+    ("https://example.org/oak", True), ("made from https://example.org/oak/, smaller", True), ("`https://example.org/oak`", True), ("[Oak](https://example.org/oak).", True),
+    ("http://www.example.org/oak", True), ("*https://example.org/oak*", True), ("https://example.org/oak#files", True), ("https://example.org/oak: made smaller", True),
+    ("https://example.org/oak-2", False), ("https://example.org/oak.html", False), ("https://example.org/oak/2", False), ("https://example.org/oak?id=2", False),
+    ("https://notexample.org/oak", False), ("https://art.example.org/oak", False), ("https://notwww.example.org/oak", False), ("https://www.art.example.org/oak", False), ("made here", False), ("", False)])
+def test_the_same_page_is_known_however_it_is_written(text, same):
+    assert project._names_page(text, "https://example.org/oak/") is same
+    assert not project._names_page("made here", "made here")
+
+
+def test_final_art_from_a_lighter_copy_or_cc0_art_gets_its_line(game, lod_model, monkeypatch, tmp_path):
+    asset, _ = lod_model
+    [base], *_ = project.place(game, asset, "mesh")
+    data = json.loads((game / project.MANIFEST).read_text())
+    page = data["assets"]["mesh"]["source"] = "https://example.org/mesh"
+    (game / project.MANIFEST).write_text(json.dumps(data))
+    art = tmp_path / "final.glb"
+    art.write_bytes(_lod_grid(12))
+    # the placeholder was CC0, its adaptation asks for credit
+    said = project.finalize(game, "mesh", str(art), "Ann", "CC-BY-4.0", page, "Mesh")[1]
+    entry = project.load(game)["assets"]["mesh"]
+    assert "asks for credit" in said[-1] and entry["credit"] == licenses.credit_line("Mesh", "Ann", page, "CC-BY-4.0") + " (changed for this game)"
+    # its author and license version are put right
+    project.finalize(game, "mesh", str(art), "Ann Lee", "CC-BY-3.0", page, "Mesh")
+    assert project.load(game)["assets"]["mesh"]["credit"] == licenses.credit_line("Mesh", "Ann Lee", page, "CC-BY-3.0") + " (changed for this game)"
+    # the tool's own lighter copy takes the place of a model that came as it was
+    data = json.loads((game / project.MANIFEST).read_text())
+    del data["assets"]["mesh"]["changed"], data["assets"]["mesh"]["credit"]
+    (game / project.MANIFEST).write_text(json.dumps(data))
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(6), 288, 72))
+    low, *_ = project.make_lod(game, "mesh")
+    project.finalize(game, "mesh", str(game / low), "Ann", "CC-BY-4.0", page, "Mesh")
+    assert project.load(game)["assets"]["mesh"]["credit"].endswith("(changed for this game)")
+
+
+def test_a_lighter_copy_and_a_made_file_bring_lost_credits_back(game, lod_model, monkeypatch, tmp_path):
+    asset, _ = lod_model
+    project.place(game, asset, "mesh")
+    art = tmp_path / "final.glb"
+    art.write_bytes(_lod_grid(12))
+    project.finalize(game, "mesh", str(art), "Ann", "CC BY 4.0", "https://example.org/elm", "Elm")
+    line = project.load(game)["assets"]["mesh"]["credit"]
+    # as version 0.72 left it, with a file made from it that is recorded by hand
+    data = json.loads((game / project.MANIFEST).read_text())
+    del data["assets"]["mesh"]["credit"]
+    data["made_from"] = {"public/icon.png": "mesh"}
+    (game / project.MANIFEST).write_text(json.dumps(data))
+    (game / project.CREDITS).write_text("no credits")
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(6), 288, 72))
+    project.make_lod(game, "mesh")
+    assert f"- {line}\n" in (game / project.CREDITS).read_text()
+    art.write_bytes(_lod_grid(6))
+    project.finalize(game, "mesh", str(art), "Sam", "owned", "made here")
+    assert project.load(game)["made_from"]["public/icon.png"]["credit"] == line and f"- {line}\n" in (game / project.CREDITS).read_text()
+
+
 @pytest.mark.parametrize("author, page", [("", "https://example.org/oak"), ("unknown", "https://example.org/oak"), ("Sam Lee", "")])
 def test_credit_art_with_no_author_or_page_is_refused(library, game, monkeypatch, author, page):
     credit_art(library, monkeypatch, author, page)

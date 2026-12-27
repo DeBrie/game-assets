@@ -49,12 +49,23 @@ def root_of(project):
 def load(root):
     path = root / MANIFEST
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1, "style": {}, "assets": {}}
+    # Final art put in up to 0.72 has no credit line, whatever its license asks for. Nor has a file made from it.
+    for a in (*(a for a in data["assets"].values() if a.get("status") == "final"), *(m for m in data.get("made_from", {}).values() if isinstance(m, dict))):
+        said = [a.get(k) for k in ("title", "author", "license", "source")]
+        if not a.get("credit") and all(said):
+            a |= _owed(*said)
     for rel, slot in data.get("made_from", {}).items():
         # Written by hand as the name of a slot. What fills that slot can be swapped later, and this file still holds the first one: keep whose work it is.
         if isinstance(slot, str) and (a := data["assets"].get(slot)):
             theirs = {k: a[k] for k in ("title", "author", "license", "source", "credit", "changed") if a.get(k)}
             data["made_from"][rel] = {"slot": slot} | theirs | ({"moves": a["moves"]} if a.get("moves") else {})
     return data
+
+
+def _owed(title, author, license, source):
+    """The credit line of final art, from what the user said about it, when its license asks for one."""
+    by = licenses.classify(license)["credit"]
+    return {"credit": licenses.credit_line(title, author, source, by)} if by else {}
 
 
 def _save_manifest(root, data):
@@ -79,6 +90,10 @@ def _save_paths(root, data):
 def save(root, data):
     _save_paths(root, data)
     _save_manifest(root, data)
+    _save_credits(root, data)
+
+
+def _save_credits(root, data):
     lines = ["# Asset credits", "", f"Written by the game-assets tool from `{MANIFEST}`. Change it there, not here.", "",
              "| Asset | Status | What | Author | License | Source |", "|---|---|---|---|---|---|"]
     for slot, a in data["assets"].items():
@@ -949,6 +964,7 @@ def _model_copies(root, slot, kind, build):
         if kind == "lod" and data["style"]["engine"] == "web":
             _save_paths(root, data)
         _save_manifest(root, data)
+        _save_credits(root, data)
     return records, report, entry.get("credit", "")
 
 
@@ -1012,6 +1028,33 @@ def make_atlas(root, slot, *, join_meshes=False):
 
     copies, details, credit = _model_copies(root, slot, "atlas", build)
     return copies[0]["path"] if copies else None, details, credit
+
+
+def _names_page(text, page):
+    """Whether text names this very page, not one whose address only begins or ends the same. http, www and a last slash make no difference."""
+    if "://" not in page:
+        return False
+    page = re.sub(r"^\w+://(www\.)?", "", page).rstrip("/")
+    return bool(re.search(rf"(?<![\w.-])(?:www\.)?{re.escape(page)}/?(?![\w/?&=%~+@-]|[.:]\w)", text, re.I))
+
+
+def _credit_kept(old, files, title, author, license, source):
+    """What the record of final art says about credit. A changed copy of the work that was there still owes that work its line."""
+    said = _owed(title, author, license, source)
+    if not _names_page(source, old["source"]):
+        return said  # another work
+    out = {k: old[k] for k in ("made", "license_check", "moves") if old.get(k)}
+    before = old.get("changed", "")
+    line = old.get("credit", "").removesuffix(f" ({before})")
+    if said and not (line and old.get("license_check")):  # no line yet, or only what the user said before: the newest word counts
+        line = said["credit"]
+        out.pop("license_check", None)  # it was about another license, and would keep a later correction out
+    if not line:
+        return out
+    same = {hashlib.sha256(c).hexdigest() for c in files.values()} <= {old["files"][rel] for rel in original_files(old)}  # a lighter copy beside it is a change
+    now = [] if same else ["changed for this game"]
+    changed = ", ".join(dict.fromkeys([*filter(None, before.split(", ")), *now]))
+    return out | {"credit": line + (f" ({changed})" if changed else "")} | ({"changed": changed} if changed else {})
 
 
 @exclusive
@@ -1079,6 +1122,11 @@ def finalize(root, slot, path, author, license, source, title="", same_feet=Fals
                          f"Missing from the new art: {', '.join(sorted(before - after))}")
     entry = {"status": "final", "title": title or new.stem, "pack": "", "author": author, "license": license, "source": source,
              "replaced": old.get("replaced") or {"title": old["title"], "asset_id": old.get("asset_id", "")} | ({"why": old["why"]} if old.get("why") else {})} | ({"animation": True} if old.get("animation") else {}) | more
+    entry |= _credit_kept(old, files, entry["title"], author, license, source)
+    if entry.get("credit"):
+        said = [*said, f"It asks for credit: the game must show the line in {CREDITS} under 'Credits the game must show'. The user has to know that."]
+    elif "credit" in (why := licenses.classify(license)["reason"]):
+        said = [*said, f"No credit line was written, look at its license with the user: {why}. For a credit license, give its full name, like CC-BY-4.0."]
     return _place(root, data, slot, old["kind"], files, entry)[0], said
 
 

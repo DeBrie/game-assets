@@ -61,6 +61,8 @@ namespace RareWorks.GameAssets
             if (old == null && levels.Count == 0) return "No compatible generated LODs. Kept the original.";
 
             var distances = old != null && old.distances.Length == levels.Count ? old.distances : Array.Empty<float>();
+            var fade = group == null ? LODFadeMode.CrossFade : group.fadeMode;
+            bool animate = group != null && group.animateCrossFading;
             Undo.IncrementCurrentGroup();
             var step = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(Step);
@@ -81,12 +83,13 @@ namespace RareWorks.GameAssets
                     float height = i < before.Length - 1 ? before[i].screenRelativeTransitionHeight :
                         i == 0 ? 0.4f : lods[i - 1].screenRelativeTransitionHeight * 0.5f;
                     if (i > 0) renderers = original.Select((r, j) => Copy(r, levels[i - 1][j], i)).ToArray();
-                    lods[i] = new LOD(i == levels.Count ? 0 : height, renderers) { fadeTransitionWidth = i == levels.Count ? 0 : 0.15f };
+                    float width = i < before.Length - 1 ? before[i].fadeTransitionWidth : 0.15f;
+                    lods[i] = new LOD(i == levels.Count ? 0 : height, renderers) { fadeTransitionWidth = i == levels.Count ? 0 : width };
                 }
                 group = Undo.AddComponent<LODGroup>(model);
                 group.SetLODs(lods);
-                group.fadeMode = LODFadeMode.CrossFade;
-                group.animateCrossFading = false;
+                group.fadeMode = fade;
+                group.animateCrossFading = animate;
                 group.RecalculateBounds();
                 var owner = Undo.AddComponent<GeneratedLods>(model);
                 owner.distances = distances;

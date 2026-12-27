@@ -101,10 +101,15 @@ public static class LodChecks
         Invoke("OnEnable");
         See(80, 0);
         levels[0].screenRelativeTransitionHeight = 0.5f;
+        levels[1].fadeTransitionWidth = 0.35f;
         group.SetLODs(levels);
+        group.fadeMode = LODFadeMode.None;
+        group.animateCrossFading = true;
         LodSetup.Apply(obj, false);
         owner = obj.GetComponent<GeneratedLods>();
         Check(owner.group.GetLODs()[0].screenRelativeTransitionHeight == 0.5f && owner.distances[0] == 30, "refresh");
+        Check(owner.group.fadeMode == LODFadeMode.None && owner.group.animateCrossFading &&
+            Mathf.Approximately(owner.group.GetLODs()[1].fadeTransitionWidth, 0.35f), "refresh fade settings");
         Check(obj.GetComponentsInChildren<Renderer>().Length == 3, "duplicate copies");
         LodSetup.Apply(obj, true);
         Check(obj.GetComponent<LODGroup>() == null && obj.GetComponentsInChildren<Renderer>().Single() == original, "removal");

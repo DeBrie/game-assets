@@ -22,7 +22,8 @@ for Unity's per-camera screen heights. Invalid lists and a missing Main Camera a
 ## Refresh or remove
 
 Run **Configure or refresh LODs** again after replacing art or regenerating copies. It keeps
-existing screen-height thresholds and keeps distances if the number of copies is unchanged.
+existing screen-height thresholds, fade mode, animation and transition widths. It keeps distance
+overrides if the number of copies is unchanged.
 **Tools > Game Assets > Remove generated LODs** returns the model to full detail. Either action
 is one Undo step. The GLBs, their import settings and the credits stay as they were.
 

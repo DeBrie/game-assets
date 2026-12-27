@@ -26,6 +26,7 @@ import urllib.request
 import urllib.response
 import wave
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -35,7 +36,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
-from game_assets import AssetError, alike, atlas, browse, choices, convert, famous, fonts, glb, joins, keys, labels, languages, licenses, lod, materials, motion, net, packs, preview, project, scene, server, sheets, smaller, sources, swap, tastes, tidy, unity, updates
+from game_assets import AssetError, alike, atlas, browse, choices, convert, famous, fbx, fonts, glb, joins, keys, labels, languages, licenses, lod, materials, motion, net, packs, preview, project, scene, server, sheets, smaller, sources, swap, tastes, tidy, unity, updates
 
 KENNEY = "Tiny Town (1.1)\nCreated/distributed by Kenney (www.kenney.nl)\nLicense: (Creative Commons Zero, CC0)\nhttp://creativecommons.org/publicdomain/zero/1.0/"
 
@@ -506,6 +507,8 @@ def test_characters_that_have_the_moves_come_first(library, monkeypatch):
     said, found, _ = server._search("knight", kind="model", source="library", moves="walk, attack, die")
     assert [a.title for a in found[:2]] == ["knight_three", "knight_two"] and len(found) == 4
     assert "1 of the first 4 characters have all of them, 1 have some, 1 don't say" in said
+    short = server.asset_search("knight", kind="model", source="library", moves="walk, attack, die", brief=True)
+    assert "knight_three | model | HAS walk, attack, die\n" in short and "knight_two | model | HAS walk, die\n" in short  # which ones, in the short list too
     assert "HAS walk, attack, die" in said and "HAS walk, die" in said and "HAS none of the moves" in said and "asset_place(moves=...)" not in said
     assert "Moves (" not in server._search("knight", kind="model", source="library")[0]
     assert "0 of the first 4 characters have all of them" in (said := server._search("knight", kind="model", source="library", moves="swim")[0]) and "asset_place(moves=...)" in said
@@ -6249,6 +6252,80 @@ def test_the_agent_sees_the_open_scene(game, editor):
     assert len(server.scene_look(str(game))) == 1 and secret.exists()  # only pictures from the panel's own folder
 
 
+def test_a_heavy_scene_and_a_heavy_model_are_said(library, game, editor, monkeypatch):
+    library("a", {"LICENSE": "CC0", "books.glb": boxes_glb(((0, 0, 0), (1, 1, 1)), copies=20), "cup.glb": boxes_glb(((0, 0, 0), (1, 1, 1)))})
+    for name in ("books", "cup"):
+        project.place(game, f"library:a:{name}", name)
+    def look(books):
+        rows = [{"name": f"Books{n}", "what": "model", "at": [n, 0, 0], "slot": "books"} for n in range(books)]
+        rows += [{"name": "Cup", "what": "model", "at": [0, 0, 0], "slot": "cup"}, {"name": "Lamp", "what": "model", "at": [0, 0, 0], "slot": "gone"}, {"name": "Wall", "what": "mesh", "at": [0, 0, 0]}]
+        editor.says = lambda question: {"scene": "", "space": "", "count": len(rows), "things": rows}
+        return server.scene_look(str(game))[0]
+    assert "HEAVY" not in look(29)
+    said = look(30)
+    assert "the 31 models in it" in said and "are 601 separate pieces" in said and "books 30 x 20, cup 1 x 1." in said and "2,000,000" not in said and said.count("HEAVY") == 1
+    monkeypatch.setattr(scene, "TRIANGLES", 7000)
+    assert "are 7,212 triangles" in look(30)
+    (game / project.load(game)["assets"]["books"]["files"].popitem()[0]).write_bytes(b"broken")
+    assert "Books29" in look(30)  # one that can't be read doesn't hide the scene
+    doc = glb.document(boxes_glb(((0, 0, 0), (1, 1, 1)))) | {"nodes": [{"mesh": None}]}
+    doc = json.dumps(doc).encode() + b" " * (-len(json.dumps(doc)) % 4)
+    (game / next(iter(project.load(game)["assets"]["books"]["files"]))).write_bytes(struct.pack("<4s4I", b"glTF", 2, 20 + len(doc), len(doc), 0x4E4F534A) + doc)
+    assert "Books29" in look(30)
+    editor.says = lambda question: {"scene": "", "space": "", "count": 700, "things": [], "slots": {"cup": 601}}  # a long scene: most of it isn't listed
+    assert "the 601 models in it that this tool placed are 601 separate pieces" in server.scene_look(str(game))[0]
+    assert "a lot for one thing" not in str(project.measures(game, "cup"))
+    monkeypatch.setattr(project, "MANY_TRIANGLES", 11)
+    assert "It has 12 triangles, a lot for one thing in a game" in str(project.measures(game, "cup"))
+
+
+def _fbx(*shapes, wide=True):
+    """A binary .fbx. shapes: (the last corner of each face stored below zero, the material of each face, how often it stands in the scene)"""
+    def node(name, values=(), inside=b""):
+        said = b""
+        for v in values:
+            if isinstance(v, (bytes, str)):
+                said += b"S" + struct.pack("<I", len(v)) + (v if isinstance(v, bytes) else v.encode())
+            elif isinstance(v, list):
+                raw = struct.pack(f"<{len(v)}i", *v)
+                data = zlib.compress(raw) if len(v) > 4 else raw
+                said += b"i" + struct.pack("<III", len(v), len(v) > 4, len(data)) + data
+            else:
+                said += b"L" + struct.pack("<q", v)
+        return lambda at: _node(at, name, len(values), said, inside)
+
+    def _node(at, name, many, said, inside):
+        head = 25 if wide else 13
+        start, body = at + head + len(name) + len(said), b""
+        for child in inside or ():
+            body += child(start + len(body))
+        body += bytes(head) if inside else b""
+        return struct.pack("<QQQB" if wide else "<IIIB", start + len(body), many, len(said), len(name)) + name + said + body
+    things = [node(b"Geometry", [n, "", "Mesh"], [node(b"PolygonVertexIndex", [corners]), node(b"LayerElementMaterial", [0], [node(b"Materials", [slots])])]) for n, (corners, slots, _) in enumerate(shapes, 1)]
+    joined = [node(b"C", ["OO", n, 100 * n + k]) for n, (*_, times) in enumerate(shapes, 1) for k in range(times)] + [node(b"C", ["OO", 100, 0])]
+    out = fbx.START + struct.pack("<I", 7500 if wide else 7400)
+    for top in (node(b"Creator", ["x"]), node(b"Objects", [], things), node(b"Connections", [], joined)):
+        out += top(len(out))
+    return out + bytes(25 if wide else 13)
+
+
+def test_what_an_fbx_costs_to_draw(library, game, editor, monkeypatch):
+    square, two = [0, 1, 2, -4], [0, 1, 2, -4, 0, 1, -3]  # a face of four is two triangles
+    for wide in (True, False):
+        assert fbx.cost(_fbx((square, [0], 1), wide=wide)) == (1, 2) and fbx.cost(_fbx((square, [0], 3), (two, [0, 1], 2), wide=wide)) == (3 + 4, 6 + 6)
+    for broken in (b"; FBX 7.4.0 project file", _fbx((two, [0, 1], 1))[:200], fbx.START + b"\xff" * 80):
+        with pytest.raises(AssetError):
+            fbx.cost(broken)
+    project.set_style(game, {"engine": "unity"})
+    library("a", {"LICENSE": "CC0", "shelf.fbx": _fbx(*[(two, [0, 1], 1)] * 10)})
+    said = server.asset_place(str(game), "library:a:shelf", "shelf", format="fbx")
+    assert "It is 20 separate pieces" in said and "a lot for one thing" not in said
+    monkeypatch.setattr(project, "MANY_TRIANGLES", 29)
+    assert "It has 30 triangles, a lot for one thing in a game" in str(project.measures(game, "shelf"))
+    editor.says = lambda question: {"scene": "", "space": "", "count": 0, "things": [], "slots": {"shelf": 31}}
+    assert "are 620 separate pieces" in server.scene_look(str(game))[0]
+
+
 def test_the_agent_puts_placed_art_in_the_scene(library, game, editor):
     library("hud", {"LICENSE": "CC0", "ui/heart.png": b"heart", "sprites/coin.png": b"coin"})
     project.place(game, "library:hud:sprites/coin.png", "coin")
@@ -6983,6 +7060,11 @@ def test_find_by_maker():
     out, shown, _ = server._search("platformer by:kenney", source="opengameart")
     assert shown and all("kenney" in a.author.lower() for a in shown)
     assert all("kenney" in a.author.lower() for a in server._search("by:kenney", source="opengameart")[1])
+
+
+def test_find_by_the_name_of_a_source(library):
+    library("Kit", {"License.txt": KENNEY, "lamp.glb": rigged(["a"])})
+    assert [a.title for a in server._search("lamp by:library", source="library")[1]] == ["lamp"] and not server._search("lamp by:librar", source="library")[1]
 
 
 def test_a_credit_pack_that_was_named_opens(monkeypatch):
@@ -7845,7 +7927,7 @@ def test_the_thin_end_of_a_gun_and_what_makes_a_model_slow(library, game):
     stock, barrel = ((-0.1, -0.3, 0), (0.1, 0.1, 1)), ((-0.03, 0, 1), (0.03, 0.06, 2))
     gun = boxes_glb(stock, barrel, names=["steel", "window glass"], extensions=["KHR_materials_transmission"])
     assert glb.thin_end(gun) == "+z" and glb.thin_end(boxes_glb(stock)) is None and glb.thin_end(_boned()) is None
-    assert glb.drawn_apart(gun) == 2 and glb.costs(gun) == [] and "41 separate" not in str(glb.costs(boxes_glb(stock, copies=40))) and "41 separate" in glb.costs(boxes_glb(stock, copies=41))[0]
+    assert glb.drawn_apart(gun) == 2 and glb.costs(gun) == [] and glb.costs(boxes_glb(stock, copies=glb.MANY)) == [] and "16 separate" in glb.costs(boxes_glb(stock, copies=16))[0]
     assert "one clip of 30 s" in glb.costs(rigged(["hip"], [("All", 30.0)]))[0] and glb.costs(rigged(["hip"], [("All", 30.0), ("Run", 1.0)])) == []
     library("a", {"LICENSE": "CC0", "rifle.glb": gun})
     text = server.asset_preview(["library:a:rifle"])[0]
@@ -7885,6 +7967,44 @@ def test_what_is_named_after_a_known_game_says_so(library, game):
 def test_half_of_a_joined_name_counts_for_little():
     assert sources.match("lily pad", "Lenovo ThinkPad", "laptop") < 0.3 * sources.match("lily pad", "Lily pads", "") and sources.match("oak tree", "OakTree", "") > 2
     assert sources.match("pad", "Lenovo ThinkPad", "") > 2
+
+
+def _mapped(*tables):
+    """A font with nothing but the table that says which character has which drawing. tables: (platform, coding, its bytes)"""
+    head, at = struct.pack(">HH", 0, len(tables)), 4 + 8 * len(tables)
+    for platform, coding, data in tables:
+        head, at = head + struct.pack(">HHI", platform, coding, at), at + len(data)
+    cmap = head + b"".join(data for *_, data in tables)
+    return b"\0\1\0\0" + struct.pack(">4H", 1, 0, 0, 0) + b"cmap" + struct.pack(">3I", 0, 28, len(cmap)) + cmap
+
+
+def _ranges(*ranges):
+    """Format 4. ranges: (first, last, what is added, the drawings by name or None)"""
+    ranges, listed, offsets = [*ranges, (0xFFFF, 0xFFFF, 1, None)], [], []
+    for n, (*_, glyphs) in enumerate(ranges):
+        offsets.append(2 * (len(ranges) - n + len(listed)) if glyphs else 0)
+        listed += glyphs or []
+    first, last, add = ([r[k] for r in ranges] for k in range(3))
+    many = len(ranges)
+    return struct.pack(f">7H{many}HH{3 * many}H{len(listed)}H", 4, 0, 0, 2 * many, 0, 0, 0, *last, 0, *first, *add, *offsets, *listed)
+
+
+def test_what_a_font_lacks(library, game, monkeypatch):
+    face = bytes(ImageFont.load_default(20).font_bytes)
+    assert fonts.lacks(face) == "" and fonts.lacks(b"wOFF" + face) == "" and fonts.lacks(face[:40]) == ""
+    assert fonts.lacks(_mapped((3, 1, _ranges((33, 126, 0, None))))) == "the space"
+    assert fonts.lacks(_mapped((3, 0, _ranges((0xF021, 0xF07E, 0x1000, None))))) == "the space"  # a symbol font keeps them higher up
+    assert fonts.lacks(_mapped((3, 1, _ranges((32, 64, 0, None), (65, 90, 5, [0, *range(1, 26)]), (91, 126, 0, None))))) == "the capitals A"  # listed, with no drawing
+    assert fonts.lacks(_mapped((3, 1, _ranges((32, 96, 0, None), (123, 126, 0, None))))) == "all small letters"
+    groups = struct.pack(">HH3I", 12, 0, 40, 0, 2) + struct.pack(">6I", 32, 55, 1, 58, 0x1F600, 30)
+    assert fonts.lacks(_mapped((3, 10, groups))) == "the digits 8 9"
+    assert fonts.lacks(_mapped((3, 1, struct.pack(">5H94H", 6, 0, 0, 33, 94, *range(1, 95))))) == "the space"
+    assert fonts.lacks(_mapped((1, 0, struct.pack(">3H", 0, 262, 0) + bytes(256)))) == ""  # only an old table: not known, so nothing is said
+    library("a", {"LICENSE": "CC0", "one.ttf": face})
+    assert "no drawing" not in server.asset_preview(["library:a:one.ttf"])[0] + server.asset_place(str(game), "library:a:one.ttf", "text")
+    monkeypatch.setattr(fonts, "lacks", lambda data: "the space")
+    assert "it has no drawing for the space" in server.asset_preview(["library:a:one.ttf"])[0]
+    assert "it has no drawing for the space" in server.asset_place(str(game), "library:a:one.ttf", "text", replace=True)
 
 
 def test_fonts_at_the_size_of_the_game(library, monkeypatch):

@@ -1021,13 +1021,13 @@ def _model_copies(root, slot, kind, build, *, pending=None):
 
 
 @exclusive
-def make_lods(root, slot, ratios, *, models=None):
+def make_lods(root, slot, ratios, *, models=None, review=None):
     """Build every level from the same source and replace the old set in one step."""
     lod.check_ratios(ratios)
-    return _make_lods(root, slot, ratios, models=models)
+    return _make_lods(root, slot, ratios, models=models, review=review)
 
 
-def _make_lods(root, slot, setting, *, models=None, pending=None):
+def _make_lods(root, slot, setting, *, models=None, pending=None, review=None):
     def build(data):
         ratios = lod.automatic_ratios(data) if setting == "auto" else setting
         copies, skipped = [], []
@@ -1052,6 +1052,9 @@ def _make_lods(root, slot, setting, *, models=None, pending=None):
             last_count = after
             copies.append((result, {"ratio": ratio, "original_triangles": before, "triangles": after,
                                     "original_bytes": len(data), "bytes": len(result), "modified": "Mesh simplified"}))
+        if review is not None:
+            review.apply(data, copies)
+            ratios = sorted({level["ratio"] for _, level in copies} | set(skipped), reverse=True)
         if len(ratios) > 1:
             copies[0][1]["ratios"] = ratios  # include skipped requests for asset_restore
         if models is not None:  # render these bytes after the project lock is released

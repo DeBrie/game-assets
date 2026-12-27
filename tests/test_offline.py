@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
-from game_assets import AssetError, alike, atlas, browse, choices, convert, famous, fbx, fonts, glb, joins, keys, labels, languages, licenses, lod, materials, motion, net, packs, preview, project, scene, server, sheets, smaller, sources, swap, tastes, tidy, unity, updates
+from game_assets import AssetError, alike, atlas, browse, choices, convert, famous, fbx, fonts, glb, joins, keys, labels, languages, licenses, lod, lod_quality, materials, motion, net, packs, preview, project, scene, server, sheets, smaller, sources, swap, tastes, tidy, unity, updates
 
 KENNEY = "Tiny Town (1.1)\nCreated/distributed by Kenney (www.kenney.nl)\nLicense: (Creative Commons Zero, CC0)\nhttp://creativecommons.org/publicdomain/zero/1.0/"
 
@@ -3921,6 +3921,126 @@ def test_lod_comparison_failure_keeps_the_copy(game, lod_model, monkeypatch, rea
     assert (game / "public/assets/models/mesh.lod1.glb").read_bytes() == low and project.audit(game)[1] == []
 
 
+def _painted_lod_view(defect=""):
+    """Helmet, shirt and trousers. The two paint failures leave alpha entirely unchanged."""
+    image = Image.new("RGBA", (512, 512))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((185, 48, 327, 190), fill="#666d79")
+    draw.rectangle((166, 178, 346, 310), fill="#db3430")
+    draw.rectangle((166, 311, 346, 455), fill="#1c3653")
+    if defect == "helmet":
+        draw.ellipse((220, 100, 224, 110), fill="#fac39a")
+    elif defect == "shirt":
+        draw.polygon([(200, 311), (218, 295), (236, 311)], fill="#1c3653")
+    elif defect == "missing":
+        draw.rectangle((166, 370, 235, 455), fill=(0, 0, 0, 0))
+    elif defect == "edge":
+        draw.rectangle((166, 309, 346, 310), fill="#1c3653")
+    elif defect == "noise":
+        for x in range(180, 341, 10):
+            draw.point((x, 240), fill="white")
+    return image
+
+
+@pytest.mark.parametrize("change, reason", [
+    ("helmet", "local color"), ("shirt", "local color"), ("missing", "silhouette changed"),
+    ("", None), ("edge", None), ("noise", None),
+])
+def test_lod_quality_local_changes_and_controls(change, reason):
+    original, copy = _painted_lod_view(), _painted_lod_view(change)
+    if change in ("helmet", "shirt"):
+        assert original.getchannel("A").tobytes() == copy.getchannel("A").tobytes()
+    result = lod_quality._compare({"rear": original}, {"rear": copy}, 0.5)
+    assert result.status == ("flagged" if reason else "checked")
+    assert (reason or "no large changes") in result.reason
+    assert Image.open(io.BytesIO(result.picture)).format == "PNG"
+
+
+def test_lod_quality_reopens_exports_and_checks_last_pose(monkeypatch):
+    source, low = _moving_grid(), _moving_grid(low=True)
+
+    def render(exe, script, jobs, folder):
+        assert script == "blender_lod.py"
+        assert [Path(job["model"]).read_bytes() for job in jobs] == [source, low]
+        for i, job in enumerate(jobs):
+            assert job["animated"]
+            Path(job["out"]).write_text(json.dumps([f"pose {v}" for v in range(6)]))
+            for v in range(6):
+                _painted_lod_view("helmet" if i and v == 5 else "").save(f"{job['out']}-{v}.png")
+
+    monkeypatch.setattr(convert, "blender", lambda: "blender")
+    monkeypatch.setattr(convert, "run", render)
+    [result] = lod_quality.check(source, [(low, {"ratio": .5})])
+    assert result.status == "flagged" and "pose 5" in result.reason and "6 views" in result.reason
+
+
+@pytest.mark.parametrize("problem", ["no Blender", "timeout", "empty", "wrong pose", "missing frame"])
+def test_lod_quality_unchecked_keeps_copy_without_retry(game, lod_model, monkeypatch, problem):
+    project.place(game, lod_model[0], "mesh")
+    requests = []
+
+    def simplify(data, ratio):
+        requests.append(ratio)
+        return _lod_grid(4), 128, 32
+
+    def render(exe, script, jobs, folder):
+        if problem == "timeout":
+            return "Blender ran out of time"
+        for i, job in enumerate(jobs):
+            Path(job["out"]).write_text(json.dumps(["front", "rear", "wrong" if i and problem == "wrong pose" else "side"]))
+            for v in range(3):
+                if i and v == 0 and problem == "missing frame":
+                    continue
+                image = Image.new("RGBA", (512, 512)) if i and problem == "empty" else _painted_lod_view()
+                image.save(f"{job['out']}-{v}.png")
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    monkeypatch.setattr(convert, "blender", lambda: None if problem == "no Blender" else "blender")
+    monkeypatch.setattr(convert, "run", render)
+    with pytest.raises(AssetError, match="quality_check"):
+        server.asset_lod(str(game), "mesh", retry=True)
+    said = server.asset_lod(str(game), "mesh", quality_check=True, retry=True)
+    level = project.load(game)["assets"]["mesh"]["lod"]
+    assert requests == [.5] and "unchecked" in said and level["quality"] == "unchecked"
+    assert (game / level["path"]).read_bytes() == _lod_grid(4)
+
+
+@pytest.mark.parametrize("retry, status", [(False, None), (True, "checked"), (True, "flagged"),
+                                           (True, "unchecked"), (True, "duplicate"), (True, "failed")])
+def test_lod_quality_retry_is_bounded_and_only_saves_a_checked_improvement(game, lod_model, monkeypatch, retry, status):
+    asset, original = lod_model
+    [base], *_ = project.place(game, asset, "mesh")
+    calls = []
+
+    def simplify(data, ratio):
+        assert data == original
+        calls.append(ratio)
+        if ratio == .625 and status == "failed":
+            raise lod.NoReduction("No savings.")
+        size = {.75: 7, .5: 5, .25: 4, .625: 7 if status == "duplicate" else 6}[ratio]
+        return _lod_grid(size), 128, size * size * 2
+
+    def check(data, candidates):
+        assert data == original
+        scores = {.75: "checked", .5: "flagged", .25: "checked", .625: status}
+        return [lod_quality.Check(scores[level["ratio"]], "test", png_of(_painted_lod_view()))
+                for _, level in candidates]
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    monkeypatch.setattr(lod_quality, "check", check)
+    requested = [.75, .5, .25]
+    said, *images = server.asset_lod(str(game), "mesh", ratios=requested, quality_check=True, retry=retry)
+    assert calls == requested + ([.625] if retry else [])
+    accepted = status == "checked"
+    levels = project._lods(project.load(game)["assets"]["mesh"])
+    assert levels[0]["ratios"] == [level["ratio"] for level in levels] == [.75, .625 if accepted else .5, .25]
+    assert levels[1]["quality"] == ("checked" if accepted else "flagged")
+    assert (game / levels[1]["path"]).read_bytes() == _lod_grid(6 if accepted else 5)
+    assert ("Used checked ratio 0.625" if accepted else "Prefer checked ratio 0.75") in said
+    assert len(images) == (4 if status in ("checked", "flagged", "unchecked") else 3)
+    assert (game / base).read_bytes() == original and project.audit(game)[1] == []
+
+
 def _moving_grid(*, low=False, skinned=True, animated=True):
     """Two bones, byte weights and a bending grid. The small copy keeps every other row and column."""
     doc, data = glb.split(_lod_grid(4 if low else 8))
@@ -3954,6 +4074,32 @@ def _moving_grid(*, low=False, skinned=True, animated=True):
         doc["animations"] = [{"name": "Lift", "samplers": [{"input": seconds, "output": moves}],
                               "channels": [{"sampler": 0, "target": {"node": 2 if skinned else 0, "path": "translation"}}]}]
     return glb.rebuilt(doc, blob)
+
+
+@pytest.mark.skipif(not os.environ.get("GAME_ASSETS_BLENDER"), reason="set GAME_ASSETS_BLENDER to run the render regression")
+def test_lod_quality_real_blender_painted_boundary():
+    def painted(low):
+        # The coarse grid drops row 3. UVs on every surviving row are unchanged,
+        # but interpolating from row 2 to row 4 moves the painted waist upwards.
+        doc, blob = glb.split(_moving_grid(low=low, skinned=False))
+        attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+        view = doc["bufferViews"][doc["accessors"][attrs["TEXCOORD_0"]]["bufferView"]]
+        data = bytearray(blob)
+        for i, (_, y, _) in enumerate(glb._values(doc, blob, attrs["POSITION"])):
+            v = .5 + (y - 3) * (.15 if y < 3 else .05)
+            struct.pack_into("<f", data, view.get("byteOffset", 0) + 8 * i + 4, v)
+        doc["buffers"] = [{"uri": "grid.bin", "byteLength": len(data)}]
+        doc["images"] = [{"uri": "shirt.png"}]
+        doc["textures"] = [{"source": 0}]
+        doc["materials"] = [{"doubleSided": True, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
+        paint = Image.new("RGB", (64, 64), "#db3430")
+        paint.paste("#1c3653", (0, 0, 64, 32))
+        return glb.pack(json.dumps(doc).encode(), {"shirt.png": png_of(paint), "grid.bin": data}.__getitem__)
+
+    source = painted(False)
+    control, smear = lod_quality.check(source, [(source, {"ratio": 1}), (painted(True), {"ratio": .25})])
+    assert control.status == "checked", control.reason
+    assert smear.status == "flagged" and "local color" in smear.reason and "6 views" in smear.reason, smear.reason
 
 
 _TRANSFORM = "KHR_texture_transform"

@@ -22,6 +22,10 @@ func _check() -> void:
 	if good:
 		agent._tell_user({"says": "Added to the scene, not saved yet:", "things": [{"name": "Barrel", "at": [1, 0, 2.5], "size": [1, 1, 1]}]})
 		good = await _counts(agent) and good
+		agent.dock._reimporting = true
+		agent.dock.set_up_lods()
+		good = "finish importing" in agent.dock.says.text and good
+		agent.dock._reimporting = false
 		good = preload("res://switch.gd").check(self) and good
 	print("CHECKED" if good else "FAILED")
 	get_tree().quit(0 if good else 1)

@@ -563,6 +563,9 @@ func sky(a: Dictionary, name: String, picture: Texture2D, root: Node) -> String:
 
 ## Only the configuration is saved. Deleting it leaves the GLB instance as it was.
 func set_up_lods() -> void:
+	if _importing(EditorInterface.get_resource_filesystem()):
+		says.text = "Wait for Godot to finish importing the models, then try again."
+		return
 	var root := EditorInterface.get_edited_scene_root()
 	var selected := EditorInterface.get_selection().get_selected_nodes()
 	if selected.size() != 1 or not selected[0] is Node3D or selected[0].owner != root:

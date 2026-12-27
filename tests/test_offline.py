@@ -6227,6 +6227,28 @@ def test_browse_hands_over_models_and_frames(page, library, game, monkeypatch):
     assert "'unsafe-eval'" not in browse.RULE.replace("'wasm-unsafe-eval'", "") and "connect-src" not in browse.ALONE and "'none'" in browse.ALONE
 
 
+def test_browse_gif_pieces_match_what_is_placed(page, library, game):
+    first, second = (Image.new("RGB", (32, 32), color) for color in ("red", "blue"))
+    first.save(out := io.BytesIO(), "GIF", save_all=True, append_images=[second], duration=[40, 170])
+    library("Moves", {"LICENSE": "CC0", "flash.gif": out.getvalue()})
+    sprite = "library:Moves:flash.gif"
+
+    def sheet(cut=""):
+        return page("/sheet?" + urllib.parse.urlencode({"id": sprite, "cut": cut}))[1]
+
+    # On a 16px grid the third piece is in the second frame, not the first frame's lower left.
+    got = sheet("16x16")
+    previewed = Image.open(io.BytesIO(page(f"/picture?name={got['picture']}")[1])).crop(got["pieces"]["3"])
+    status, _ = page("/place", {"id": sprite, "slot": "flash", "cut": got["cut"], "pieces": "3"})
+    assert status == 200
+    placed = Image.open(game / "public/assets/sprites/flash.png")
+    assert previewed.tobytes() == placed.tobytes() == second.convert("RGBA").crop((0, 0, 16, 16)).tobytes()
+    info = sheet()
+    assert info["frame"] == [32, 32] and not info["guess"]
+    assert sheet("auto")["cut"] == "32x32"
+    assert sheet("frames")["pieces"] == {"1": [0, 0, 32, 32], "2": [32, 0, 64, 32]}
+
+
 def test_browse_lets_nobody_else_in(page, game):
     for path in ("/", "/look.js", "/decoder?name=draco_decoder.wasm", "/model?id=x", "/sheet?id=x", "/search?words=torch", "/picture?name=x.png"):
         assert page(path, key="wrong")[0] == 403 and page(path, headers={"Host": "evil.example"})[0] == 403

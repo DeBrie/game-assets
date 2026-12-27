@@ -3362,6 +3362,27 @@ def _fake_lod(monkeypatch, result):
     monkeypatch.setattr(lod.subprocess, "run", lambda command, **kwargs: Path(command[3]).write_bytes(result))
 
 
+@pytest.mark.parametrize("skinned, animated, limit", [
+    (False, False, "0.01"),
+    (False, True, "0.015"),
+    (True, False, "0.015"),
+    (True, True, "0.015"),
+])
+def test_lod_error_limit_depends_on_the_source(monkeypatch, skinned, animated, limit):
+    source = _moving_grid(skinned=skinned, animated=animated)
+    low = _moving_grid(low=True, skinned=skinned, animated=animated)
+
+    def simplify(command, **kwargs):
+        assert command[command.index("--error") + 1] == limit
+        assert command[command.index("--ratio") + 1] == "0.2"
+        Path(command[3]).write_bytes(low)
+
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+    monkeypatch.setattr(lod.subprocess, "run", simplify)
+    _, before, after = lod.simplify(source, 0.2)
+    assert (before, after) == (128, 32)
+
+
 def test_lod_takes_only_geometry_from_the_export(game, library, monkeypatch):
     original = _moving_grid()
     library("moving-test", {"LICENSE": "CC0", "bending.glb": original})

@@ -66,13 +66,14 @@ def simplify(data, ratio):
     before, original_rig = _inspect(data)
     if not 0 < ratio < 1:
         raise AssetError("ratio must be greater than 0 and less than 1.")
+    error_limit = "0.015" if original_rig is not None else "0.01"
     command = _command()
     try:
         with TemporaryDirectory(prefix="game-assets-lod-") as work:
             original, low = Path(work) / "original.glb", Path(work) / "lod.glb"
             original.write_bytes(data)
             subprocess.run(
-                [*command, "simplify", str(original), str(low), "--ratio", str(ratio), "--error", "0.01"],
+                [*command, "simplify", str(original), str(low), "--ratio", str(ratio), "--error", error_limit],
                 cwd=work, capture_output=True, check=True, timeout=60,
             )
             result = low.read_bytes()

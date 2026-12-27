@@ -195,8 +195,9 @@ with their triangle counts. Both use the same camera and scale. Look for changes
 missing parts before switching. This picture is returned in the reply. If Blender is missing or cannot
 render the pair, you still get the simplified GLB.
 
-The error limit can leave more triangles than the requested ratio. The tool reports the actual
-count and writes nothing if it cannot simplify the mesh. Morph targets and external data are unsupported.
+The glTF Transform error limit is `0.01` for static models and `0.015` for models with skins or
+animation clips. This limit can leave more triangles than the requested ratio. The tool reports the
+actual count and writes nothing if it cannot simplify the mesh. Morph targets and external data are unsupported.
 
 For animated GLBs, the copy keeps the original skeleton, clips and materials. Each retained vertex
 must match a source vertex in the same part, including its UVs, joints and weights. Skins need a

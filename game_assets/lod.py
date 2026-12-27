@@ -1,21 +1,19 @@
-"""Optional mesh simplification for already-placed static GLBs."""
+"""Optional mesh simplification for already-placed GLBs."""
 import shutil
 import struct
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import AssetError, glb
+from . import AssetError, glb, rig_lod
 
 
-def _triangles(data):
-    """Count the triangles of a self-contained, static glTF 2 model."""
+def _inspect(data):
+    """Count the triangles of a self-contained glTF 2 model."""
     try:
         if len(data) < 20 or struct.unpack_from("<I", data, 8)[0] != len(data):
             raise ValueError
-        doc = glb.document(data)
-        if doc.get("animations") or doc.get("skins"):
-            raise AssetError("LOD generation only supports static GLB models, not animations or skins.")
+        doc, blob = glb.split(data)
         if set(doc.get("extensionsUsed", [])) - {"KHR_materials_unlit"} or doc.get("extensionsRequired"):
             raise AssetError("LOD generation does not support this model's GLB extensions.")
         if any("uri" in resource for key in ("buffers", "images") for resource in doc.get(key, [])):
@@ -35,7 +33,7 @@ def _triangles(data):
                 counts.append(count // 3)
         if not counts:
             raise ValueError
-        return counts
+        return counts, rig_lod.inspect(doc, blob)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError, struct.error) as error:
         raise AssetError("This is not a readable GLB triangle model.") from error
 
@@ -65,7 +63,7 @@ def advice(triangles):
 
 def simplify(data, ratio):
     """Return simplified GLB bytes and achieved triangle counts; do not touch the project."""
-    before = _triangles(data)
+    before, original_rig = _inspect(data)
     if not 0 < ratio < 1:
         raise AssetError("ratio must be greater than 0 and less than 1.")
     command = _command()
@@ -82,9 +80,9 @@ def simplify(data, ratio):
         raise AssetError("LOD generation took more than 60 seconds. Nothing was changed.") from error
     except (subprocess.CalledProcessError, OSError) as error:
         raise AssetError("glTF Transform could not write an LOD for this GLB. Nothing was changed.") from error
-    after = _triangles(result)
+    after, rig = _inspect(result)
     if len(before) != len(after):
         raise AssetError("Simplification changed the number of mesh parts. No LOD was saved.")
     if sum(after) >= sum(before):
         raise AssetError("Simplification did not reduce the triangle count within the error limit. No LOD was saved." + advice(sum(before)))
-    return result, sum(before), sum(after)
+    return rig_lod.preserve(data, result, original_rig, rig), sum(before), sum(after)

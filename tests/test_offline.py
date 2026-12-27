@@ -3322,11 +3322,171 @@ def test_lod_comparison_failure_keeps_the_copy(game, lod_model, monkeypatch, rea
     assert (game / "public/assets/models/mesh.lod1.glb").read_bytes() == low and project.audit(game)[1] == []
 
 
+def _moving_grid(*, low=False, skinned=True, animated=True):
+    """Two bones, byte weights and a bending grid. The small copy keeps every other row and column."""
+    doc, data = glb.split(_lod_grid(4 if low else 8))
+    blob = bytearray(data)
+
+    def add(rows, fmt, component, shape, **extra):
+        raw = b"".join(struct.pack("<" + fmt, *row) for row in rows)
+        blob.extend(b"\0" * (-len(blob) % 4))
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)})
+        blob.extend(raw)
+        doc["accessors"].append({"bufferView": len(doc["bufferViews"]) - 1, "componentType": component,
+                                 "type": shape, "count": len(rows), **extra})
+        return len(doc["accessors"]) - 1
+
+    steps = range(0, 9, 2 if low else 1)
+    points = [(x, y, 0) for y in steps for x in steps]
+    attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+    attrs["POSITION"] = add(points, "3f", 5126, "VEC3", min=[0, 0, 0], max=[8, 8, 0])
+    attrs["TEXCOORD_0"] = add([(x / 8, y / 8) for x, y, _ in points], "2f", 5126, "VEC2")
+    if skinned:
+        doc["nodes"] = [{"mesh": 0, "skin": 0}, {"name": "Root", "children": [2]}, {"name": "Tip"}]
+        doc["scenes"][0]["nodes"].append(1)
+        bind = add([glb._own({})] * 2, "16f", 5126, "MAT4")
+        doc["skins"] = [{"joints": [1, 2], "skeleton": 1, "inverseBindMatrices": bind}]
+        attrs["JOINTS_0"] = add([(0, 1, 0, 0)] * len(points), "4B", 5121, "VEC4")
+        attrs["WEIGHTS_0"] = add([(255 - y * 30, y * 30, 0, 0) for _, y, _ in points],
+                                 "4B", 5121, "VEC4", normalized=True)
+    if animated:
+        seconds = add([(0,), (1,)], "f", 5126, "SCALAR", min=[0], max=[1])
+        moves = add([(0, 0, 0), (0, 0, 2)], "3f", 5126, "VEC3")
+        doc["animations"] = [{"name": "Lift", "samplers": [{"input": seconds, "output": moves}],
+                              "channels": [{"sampler": 0, "target": {"node": 2 if skinned else 0, "path": "translation"}}]}]
+    return glb.rebuilt(doc, blob)
+
+
+def _fake_lod(monkeypatch, result):
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+    monkeypatch.setattr(lod.subprocess, "run", lambda command, **kwargs: Path(command[3]).write_bytes(result))
+
+
+def test_lod_takes_only_geometry_from_the_export(game, library, monkeypatch):
+    original = _moving_grid()
+    library("moving-test", {"LICENSE": "CC0", "bending.glb": original})
+    [asset] = sources.SOURCES["library"].search("bending", "model")
+    [base], *_ = project.place(game, asset.id, "hero")
+    credits = (game / project.CREDITS).read_bytes()
+    entry = project.load(game)["assets"]["hero"]
+    doc, blob = glb.split(_moving_grid(low=True))
+    doc["nodes"][2]["translation"] = [900, 0, 0]
+    doc["materials"][0]["name"] = "Wrong"
+    sampler = doc["animations"][0]["samplers"][0]
+    data = bytearray(blob)
+    view = doc["bufferViews"][doc["accessors"][sampler["output"]]["bufferView"]]
+    struct.pack_into("<f", data, view["byteOffset"], 123)
+    _fake_lod(monkeypatch, glb.rebuilt(doc, data))
+    low, before, after, _ = project.make_lod(game, "hero")
+    assert (before, after) == (128, 32)
+    assert (game / base).read_bytes() == original and (game / project.CREDITS).read_bytes() == credits
+    assert project.load(game)["assets"]["hero"]["license_check"] == entry["license_check"]
+    saved = (game / low).read_bytes()
+    copy, binary = glb.split(saved)
+    source = glb.document(original)
+    assert copy["nodes"] == source["nodes"] and copy["materials"] == source["materials"]
+    out = copy["animations"][0]["samplers"][0]["output"]
+    assert glb._values(copy, binary, out) == [(0, 0, 0), (0, 0, 2)]
+    assert glb._values(copy, binary, copy["skins"][0]["inverseBindMatrices"]) == [tuple(glb._own({}))] * 2
+    assert sum(glb.triangles(saved)) == 32
+    assert project.audit(game)[1] == []
+
+    def fail(command, **kwargs):
+        Path(command[3]).write_bytes(b"partial")
+        raise subprocess.CalledProcessError(1, command)
+
+    snapshot = project.load(game)
+    monkeypatch.setattr(lod.subprocess, "run", fail)
+    with pytest.raises(AssetError, match="could not write"):
+        project.make_lod(game, "hero")
+    assert (game / low).read_bytes() == saved and project.load(game) == snapshot
+
+
+@pytest.mark.parametrize("field, value", [("WEIGHTS_0", bytes([120, 135, 0, 0])), ("JOINTS_0", bytes([1, 0, 0, 0])),
+                                          ("TEXCOORD_0", struct.pack("<ff", 0.25, 0))])
+def test_lod_rejects_reassigned_vertex_data(monkeypatch, field, value):
+    doc, blob = glb.split(_moving_grid(low=True))
+    data = bytearray(blob)
+    a = doc["accessors"][doc["meshes"][0]["primitives"][0]["attributes"][field]]
+    start = doc["bufferViews"][a["bufferView"]]["byteOffset"]
+    data[start:start + len(value)] = value
+    _fake_lod(monkeypatch, glb.rebuilt(doc, data))
+    with pytest.raises(AssetError, match="vertex attributes"):
+        lod.simplify(_moving_grid(), 0.5)
+
+
+def test_lod_rejects_bad_skeleton_before_cli_and_missing_clips(monkeypatch):
+    doc, blob = glb.split(_moving_grid())
+    doc["skins"][0]["skeleton"] = 2
+    monkeypatch.setattr(lod.shutil, "which", lambda name: None)
+    with pytest.raises(AssetError, match="skeleton root"):
+        lod.simplify(glb.rebuilt(doc, blob), 0.5)
+    with pytest.raises(AssetError, match="optional glTF Transform CLI"):
+        lod.simplify(_moving_grid(), 0.5)
+    _fake_lod(monkeypatch, _moving_grid(low=True, animated=False))
+    with pytest.raises(AssetError, match="animations"):
+        lod.simplify(_moving_grid(), 0.5)
+
+
+@pytest.mark.skipif(not shutil.which("gltf-transform"), reason="optional glTF Transform CLI is not on PATH")
+@pytest.mark.parametrize("skinned, animated", [(True, True), (True, False), (False, True)])
+def test_lod_real_simplifier_keeps_motion(skinned, animated):
+    source = _moving_grid(skinned=skinned, animated=animated)
+    result, before, after = lod.simplify(source, 0.5)
+    assert 0 < after < before == 128
+    doc, blob = glb.split(result)
+    assert doc["nodes"] == glb.document(source)["nodes"]
+    if animated:
+        sampler = doc["animations"][0]["samplers"][0]
+        assert glb._values(doc, blob, sampler["input"]) == [(0,), (1,)]
+        assert glb._values(doc, blob, sampler["output"]) == [(0, 0, 0), (0, 0, 2)]
+    if skinned:
+        part = doc["meshes"][0]["primitives"][0]
+        poses = {1: glb._own({}), 2: glb._own({"translation": [0, 0, 2]})}
+        points = glb._skinned(doc, blob, part, doc["skins"][0], poses, every=True)
+        assert points and max(p[2] for p in points) > 1
+        assert all(z == pytest.approx(2 * y * 30 / 255) for x, y, z in points)
+
+
+def test_lod_rejects_fbx_without_changing_the_slot(game, library, monkeypatch):
+    library("fbx-test", {"LICENSE": "CC0", "oak.fbx": b"Kaydara FBX Binary"})
+    [asset] = sources.SOURCES["library"].search("oak", "model")
+    [path], *_ = project.place(game, asset.id, "oak", fmt="fbx")
+    snapshot = project.load(game)
+    monkeypatch.setattr(convert, "blender", lambda: None)
+    with pytest.raises(AssetError, match="separate slot"):
+        project.make_lod(game, "oak")
+    assert project.load(game) == snapshot and (game / path).read_bytes() == b"Kaydara FBX Binary"
+
+
+@pytest.mark.parametrize("damage, reason", [("joint", "invalid joints"), ("sparse", "dense accessors"),
+                                            ("index", "out-of-range"), ("lost", "joint coverage")])
+def test_lod_rejects_unsafe_skinned_geometry(monkeypatch, damage, reason):
+    doc, blob = glb.split(_moving_grid(low=True))
+    part = doc["meshes"][0]["primitives"][0]
+    a = doc["accessors"][part["attributes"]["JOINTS_0"] if damage == "joint" else part["indices"]]
+    data = bytearray(blob)
+    start = doc["bufferViews"][a["bufferView"]]["byteOffset"]
+    if damage == "joint":
+        data[start] = 2
+    elif damage == "sparse":
+        a["sparse"] = {"count": 1}
+    elif damage == "index":
+        struct.pack_into("<H", data, start, 25)
+    else:
+        # The second joint has weights in the buffer, but no remaining face uses them.
+        a["count"] = 3
+        struct.pack_into("<3H", data, start, 0, 1, 2)
+    _fake_lod(monkeypatch, glb.rebuilt(doc, data))
+    with pytest.raises(AssetError, match=reason):
+        lod.simplify(_moving_grid(), 0.5)
+
+
 def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):
     def missing():
         raise AssetError("optional CLI missing")
     monkeypatch.setattr(lod, "_command", missing)
-    with pytest.raises(AssetError, match="static GLB"):
+    with pytest.raises(AssetError, match="animation data"):
         lod.simplify(_lod_grid(animations=[{"name": "walk"}]), 0.5)
     external = b'{"asset":{"version":"2.0"},"images":[{"uri":"file.png"}]}'
     external += b" " * (-len(external) % 4)

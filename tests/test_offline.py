@@ -3305,6 +3305,97 @@ def test_placement_lod_missing_tool_and_failed_save_preserve_credit(game, librar
     assert project.audit(game)[1] == []
 
 
+@pytest.fixture
+def unity_lods(game, lod_model, monkeypatch):
+    project.set_style(game, {"engine": "unity", "lod": [0.75, 0.5, 0.25]})
+
+    def simplify(cmd, **kwargs):
+        Path(cmd[3]).write_bytes(_lod_grid(int(8 * float(cmd[5]))))
+
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+    monkeypatch.setattr(lod.subprocess, "run", simplify)
+    server.asset_place(str(game), lod_model[0], "mesh")
+    entry = project.load(game)["assets"]["mesh"]
+    copies = [game / level["path"] for level in project._lods(entry)]
+    assert len(copies) == 3
+    metas = {}
+    for i, copy in enumerate(copies, 1):
+        content = f"fileFormatVersion: 2\nguid: {i:032x}\nModelImporter:\n  globalScale: {i}\n".encode()
+        meta = Path(f"{copy}.meta")
+        meta.write_bytes(content)
+        metas[copy] = (meta, content)
+    return metas
+
+
+@pytest.mark.parametrize("operation", ["replace", "finalize", "shorten"])
+def test_unity_lod_rebuild_keeps_references(game, unity_lods, lod_model, monkeypatch, tmp_path, operation):
+    # An open Unity editor can see deletions while the simplifier runs.
+    simplify = lod.simplify
+    observed = []
+
+    def rebuild(data, ratio):
+        observed.append(all(copy.exists() and meta.exists() for copy, (meta, _) in unity_lods.items()))
+        return simplify(data, ratio)
+
+    monkeypatch.setattr(lod, "simplify", rebuild)
+    if operation == "replace":
+        server.asset_place(str(game), lod_model[0], "mesh", replace=True)
+    else:
+        final = tmp_path / "final.glb"
+        final.write_bytes(_lod_grid(10))
+        server.asset_finalize(str(game), "mesh", str(final), "Sam", "owned", "made", lod=[0.25] if operation == "shorten" else None)
+    entry = project.load(game)["assets"]["mesh"]
+    levels = project._lods(entry)
+    assert len(levels) == (1 if operation == "shorten" else 3)
+    assert levels[0]["original_triangles"] == (128 if operation == "replace" else 200)
+    for i, (copy, (meta, content)) in enumerate(unity_lods.items()):
+        if i < len(levels):
+            assert copy.is_file() and meta.read_bytes() == content
+        else:
+            assert not copy.exists() and not meta.exists()
+    assert observed and all(observed)
+    assert project.audit(game)[1] == []
+
+
+def test_unity_lod_rebuild_protects_edits_during_export(game, unity_lods, lod_model, monkeypatch):
+    copy = next(iter(unity_lods))
+    meta, content = unity_lods[copy]
+
+    def edit(data, ratio):
+        copy.write_bytes(b"edited during export")
+        raise AssetError("export failed")
+
+    monkeypatch.setattr(lod, "simplify", edit)
+    said = server.asset_place(str(game), lod_model[0], "mesh", replace=True)
+    assert "manual review" in said and copy.read_bytes() == b"edited during export"
+    assert meta.read_bytes() == content and not project._lods(project.load(game)["assets"]["mesh"])
+
+
+@pytest.mark.parametrize("failure", ["export", "save", "off"])
+def test_unity_lod_removal_keeps_new_art_without_stale_copies(game, unity_lods, monkeypatch, tmp_path, failure):
+    final = tmp_path / "final.glb"
+    final.write_bytes(_lod_grid(10))
+    save = project._save_manifest
+
+    def fail_save(root, data):
+        if "lod" in data["assets"]["mesh"]:
+            raise AssetError("failed save")
+        save(root, data)
+
+    if failure == "save":
+        monkeypatch.setattr(project, "_save_manifest", fail_save)
+    elif failure == "export":
+        monkeypatch.setattr(lod.subprocess, "run", lambda cmd, **kw: Path(cmd[3]).write_bytes(b"corrupt"))
+    said = server.asset_finalize(str(game), "mesh", str(final), "Sam", "owned", "made", lod="off" if failure == "off" else [0.25])
+    if failure != "off":
+        assert "Skipped LODs for mesh" in said
+    entry = project.load(game)["assets"]["mesh"]
+    assert entry["status"] == "final" and not project._lods(entry)
+    assert (game / project.original_files(entry)[0]).read_bytes() == final.read_bytes()
+    assert all(not copy.exists() and not meta.exists() for copy, (meta, _) in unity_lods.items())
+    assert project.audit(game)[1] == []
+
+
 def test_placement_lod_replacement_and_unsupported_format(game, library, monkeypatch):
     library("models", {"LICENSE": "CC0", "tree.glb": _lod_grid(), "oak.fbx": b"Kaydara FBX Binary"})
     monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), 128, 32))

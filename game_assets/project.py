@@ -601,35 +601,55 @@ def _place(root, data, slot, kind, files, entry, lod_setting=None, lod_notes=Non
                                     "files": {rel: hashlib.sha256(c).hexdigest() for rel, c in placed.items()}}
     if changed:  # the hash of what the tool made, not of the user's version: that is how it is known as theirs next time too
         data["assets"][slot]["files"][mine] = old_files[mine]
+    setting = entry.get("lod_setting", data["style"].get("lod"))
+    rebuild = kind == "model" and setting not in (None, "off")
+    # Leave existing LODs in place while simplifying. Unity can notice even a
+    # temporary deletion and discard the GUID and import settings in the .meta.
+    pending = {}
+    if rebuild and old and original_files(old) == list(placed):
+        pending = {level["path"]: old_files[level["path"]] for level in _lods(old) if level["path"] in gone}
     with all_or_nothing(root, [*placed, *metas, *gone, *(f"{rel}.meta" for rel in gone)]):
         for rel, content in (metas | placed).items():  # the .meta first, so Unity never makes up its own
             net.write_atomic(inside(root, rel), content)
         for rel in gone:
-            inside(root, rel).unlink(missing_ok=True)
-            inside(root, f"{rel}.meta").unlink(missing_ok=True)
+            if rel not in pending:
+                inside(root, rel).unlink(missing_ok=True)
+                inside(root, f"{rel}.meta").unlink(missing_ok=True)
         save(root, data)
+        if rebuild:
+            kept, note = _placed_lods(root, slot, setting, pending)
+            gone = [rel for rel in gone if rel not in kept]
+            if lod_notes is not None:
+                lod_notes.append(note)
+        elif kind != "model" and lod_setting not in (None, "off") and lod_notes is not None:
+            lod_notes.append(f"Skipped LODs for {slot}. Only GLB models can have lower-detail copies.")
     _tidy(root, gone)
-
-    # The placement is committed. Keep the project lock until the optional copies
-    # are done so a concurrent replacement cannot get this model's settings.
-    setting = entry.get("lod_setting", data["style"].get("lod"))
-    if kind != "model" and lod_setting not in (None, "off") and lod_notes is not None:
-        lod_notes.append(f"Skipped LODs for {slot}. Only GLB models can have lower-detail copies.")
-    if kind == "model" and setting and setting != "off":
-        try:
-            lod.check_setting(setting)
-            levels, skipped, credit = _make_lods(root, slot, setting)
-        except Exception as error:  # an optional export must never report the placed slot as unfilled
-            note = f"Skipped LODs for {slot}. Kept the full-detail model. {error}"
-        else:
-            regenerated = {level["path"] for level in levels}
-            gone = [rel for rel in gone if rel not in regenerated]
-            note = lod.report(levels, skipped)
-            if credit:
-                note += " Keep the credit and note the mesh simplification when distributing these copies."
-        if lod_notes is not None:
-            lod_notes.append(note)
     return list(placed), gone
+
+
+def _placed_lods(root, slot, setting, pending):
+    """The full-detail placement is the rollback point for this optional export."""
+    try:
+        lod.check_setting(setting)
+        levels, skipped, credit = _make_lods(root, slot, setting, pending=pending)
+    except Exception as error:
+        note = f"Skipped LODs for {slot}. Kept the full-detail model. {error}"
+        kept = set()
+        for rel, digest in pending.items():
+            # Discard stale copies, but never delete an edit made during the export.
+            path = inside(root, rel)
+            linked = (root / rel).is_symlink() or (root / f"{rel}.meta").is_symlink()
+            if linked or (path.exists() and sha(path) != digest):
+                kept.add(rel)
+                note += f" Kept {rel} and its metadata for manual review."
+                continue
+            path.unlink(missing_ok=True)
+            inside(root, f"{rel}.meta").unlink(missing_ok=True)
+        return kept, note
+    note = lod.report(levels, skipped)
+    if credit:
+        note += " Keep the credit and note the mesh simplification when distributing these copies."
+    return {level["path"] for level in levels}, note
 
 
 def _check_free(root, data, slot, replace):
@@ -909,7 +929,7 @@ def place(root, asset_id, slot, fmt="", resolution="1k", replace=False, why="", 
         return *_place(root, data, slot, kind, files, entry, lod_setting, lod_notes), asset, proof
 
 
-def _model_copies(root, slot, kind, build):
+def _model_copies(root, slot, kind, build, *, pending=None):
     """Build from the original. The caller holds the project lock."""
     data = load(root)
     entry = data["assets"].get(slot)
@@ -931,6 +951,10 @@ def _model_copies(root, slot, kind, build):
     source = inside(root, original)
     if not source.is_file():
         raise AssetError(f"{original} is missing. Restore it before making a copy.")
+    if pending:
+        # Only the in-memory copy gets the old hashes, for the same edit and
+        # ownership checks as a manual regeneration.
+        entry["files"].update(pending)
     _unchanged(root, entry, slot)
 
     def path(i):
@@ -938,12 +962,11 @@ def _model_copies(root, slot, kind, build):
         return original.removesuffix(".glb") + suffix
 
     if kind == "lod":
-        previous = _lods(entry)
+        previous = pending or [level["path"] for level in _lods(entry)]
     else:
-        previous = [entry["atlas"]] if "atlas" in entry else []
+        previous = [entry["atlas"]["path"]] if "atlas" in entry else []
     managed = set()
-    for i, record in enumerate(previous, 1):
-        rel = record["path"]
+    for i, rel in enumerate(previous, 1):
         if rel != path(i) or rel not in entry["files"]:
             raise AssetError(f"Slot {slot} has inconsistent {kind} paths. Nothing was changed.")
         managed.add(rel)
@@ -998,7 +1021,7 @@ def make_lods(root, slot, ratios, *, models=None):
     return _make_lods(root, slot, ratios, models=models)
 
 
-def _make_lods(root, slot, setting, *, models=None):
+def _make_lods(root, slot, setting, *, models=None, pending=None):
     def build(data):
         ratios = lod.automatic_ratios(data) if setting == "auto" else setting
         copies, skipped = [], []
@@ -1030,7 +1053,7 @@ def _make_lods(root, slot, setting, *, models=None):
             models.extend(result for result, _ in copies)
         return copies, skipped
 
-    return _model_copies(root, slot, "lod", build)
+    return _model_copies(root, slot, "lod", build, pending=pending)
 
 
 def make_lod(root, slot, ratio=0.5, *, models=None):

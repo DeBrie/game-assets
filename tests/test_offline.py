@@ -3956,6 +3956,19 @@ def test_lod_quality_local_changes_and_controls(change, reason):
     assert Image.open(io.BytesIO(result.picture)).format == "PNG"
 
 
+@pytest.mark.parametrize("detail", ["cheek", "helmet", "hat", "waist"])
+def test_lod_quality_blender_closeups(detail):
+    # The same 64 px regions as the evidence sheet, before scaling or drawing boxes.
+    # Cropping changes silhouette percentages, so test the local color signal alone.
+    def region(case):
+        with Image.open(Path(__file__).parent / "lod" / f"{detail}-{case}.png") as image:
+            return image.convert("RGBA")
+
+    original = region("original")
+    assert lod_quality._measure(original, region("clean"))[1] < lod_quality.PATCH
+    assert lod_quality._measure(original, region("defect"))[1] >= lod_quality.PATCH
+
+
 def test_lod_quality_reopens_exports_and_checks_last_pose(monkeypatch):
     source, low = _moving_grid(), _moving_grid(low=True)
 

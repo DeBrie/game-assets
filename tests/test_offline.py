@@ -2530,6 +2530,49 @@ def test_a_repo_that_states_its_models_sizes(monkeypatch):
     assert others and all(a.triangles == 0 and a.metres == () and a.detail == "" for a in others)
 
 
+def test_an_animation_with_a_file_for_each_frame_is_one_result(monkeypatch):
+    source = sources.SOURCES["github"]
+    pack = "github/psy88620/game-assets"
+    found = [a for a in source.search("archer walk", "sprite") if a.id.startswith(f"{pack}:")]
+    walk = max(found, key=lambda a: a.score)
+    assert len([a for a in found if a.score == walk.score]) == 1
+    assert walk.title == "archer_walk4" and "archer_down_1-4, archer_left_1-4" in walk.detail and walk.made == "AI"
+    inside = source.in_pack(pack)
+    assert len([a for a in inside if "/archer_walk4/" in a.id]) == 16  # each frame keeps its own id
+    assert sources.named_in(pack, "archer_left_1-4", inside) == [f"{pack}:characters/archer_walk4/archer_left_{n}.png" for n in range(1, 5)]
+    said = server.asset_search("archer walk", pack=pack)
+    assert "archer_down_1-4, archer_left_1-4" in said and "archer_left_2.png" not in said
+    assert len(sources.in_pack(pack, shown=True)) < len(inside) / 3
+    assert any(a.id.endswith("icon_94.png") for a in sources.in_pack("github/SpriteCook/spritecook-free-game-assets", "ice shield", shown=True))  # found by what it shows
+    some, files = sources.some_of(pack, 16)
+    assert files == len(inside) and not {a.id for a in some} & source.rows(source.pack(pack))[1]  # every file counts, but only the first of an animation is shown
+    monkeypatch.setattr(server.preview, "pictures", lambda items, **_: [(None, None, "", "not drawn here") for _ in items])
+    assert f"of the {files} files in this pack, from each of its folders. asset_search with this pack lists all of them, the frames of an animation as one result." in server.asset_preview([pack])[0]
+    nothing, listed = server.asset_search("zeppelin", pack=pack), {a.title for a in sources.in_pack(pack, shown=True)}
+    assert set(nothing.partition(", like ")[2].partition(". An empty query")[0].split(", ")) <= listed  # what it names is what an empty query shows
+    assert [a.title for a in source.search("golem.png", "sprite") if a.id == f"{pack}:characters/monsters_2/golem.png"]  # a single picture stays one
+    first, hidden = source.rows({"id": "x", "ref": "x", "root": "", "repo": "naurunnahansa/horrd-garden", "ref": source.pack("github/naurunnahansa/horrd-garden")["ref"], "title": "", "tags": ""})
+    assert not first and not hidden
+
+
+def test_numbered_floor_tiles_stay_results_of_their_own():
+    found = sources.SOURCES["github"].search("christmas cabin floor", "")
+    tiles = [a for a in found if re.search(r"/tiles/christmas-cabin-floor_\d\d\.png$", a.id)]
+    assert len(tiles) == 48 and not any("a file each" in a.detail for a in tiles)
+
+
+def test_what_a_maker_or_we_say_about_one_file_is_searched():
+    source = sources.SOURCES["github"]
+    pack = "github/SpriteCook/spritecook-free-game-assets"
+    score = {a.id: a.score for a in source.search("ice shield spell", "")}
+    assert score[f"{pack}:spell-icon-set/icon_94.png"] > score[f"{pack}:spell-icon-set/icon_1.png"]  # 1 is a fireball
+    assert "wheelchair" in source.get("github/tuki0918/clay-icons:accessibility.png").tags
+    penguin = source.get(f"{pack}:pixel-art-cute-penguin/walk_sheet.png")
+    assert penguin.title == "pixel-art-cute-penguin walk_sheet.png"  # its file name alone says nothing
+    jump = source.get("github/spriteai-org/free-cc0-pixel-game-kits:christmas-village/characters/candy-cane-elf/audio/jump.wav")
+    assert jump.title == "candy-cane-elf jump.wav"
+
+
 def test_repo_pictures_and_lfs_stubs(monkeypatch):
     source = sources.SOURCES["github"]
     asset = next(a for a in source.search("bench", "model") if "Polygonal" in a.author)

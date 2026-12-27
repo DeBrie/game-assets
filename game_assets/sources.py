@@ -926,13 +926,40 @@ class GitPacks(Source):
             self._indexes[key] = {k: (kind if kind and kind not in NARROW and k_ == "sprite" else k_, files) for k, (k_, files) in index_files(paths).items()}
         return self._indexes[key]
 
+    def rows(self, p):
+        """{the first file: (title, what the row holds)} and the files a search leaves out, for a pack whose animations are a file for each frame (its "frames").
+        Rows that share a folder are one thing: a hero's walk down, left, right and up. Their files keep their own ids."""
+        known = id(self.index(p)), "rows"
+        if known not in self._names:
+            folders, first, hidden = {}, {}, set()
+            for key in self.index(p):
+                if m := re.fullmatch(r"(.*/)?([^/]*?)[-_ ]?(\d+)\.\w+", key):
+                    folders.setdefault(m[1] or "", {}).setdefault(m[2], {})[int(m[3])] = key
+            for folder, found in folders.items():
+                whole = {name: files for name, files in sorted(found.items()) if name and len(files) > 2 and sorted(files) == [*range(min(files), max(files) + 1)]}
+                if not whole:
+                    continue
+                keys = [files[n] for files in whole.values() for n in sorted(files)]
+                said = [re.sub(r"(\d+)\.\w+$", lambda m, files=files: f"{m[1]}-{max(files)}", posixpath.basename(files[min(files)])) for files in whole.values()]
+                about = f"{len(keys)} pictures, a file each: {', '.join(said)}. A row goes in one slot, by that name"
+                first[keys[0]] = posixpath.basename(folder.rstrip("/")) or next(iter(whole)), about
+                hidden |= {*keys[1:]}
+            self._names[known] = first, hidden
+        return self._names[known]
+
+    def _title(self, p, key):
+        """A file that is only called attack_sheet is named after its folder too, in a pack that says so."""
+        above = [f for f in key.split("/")[:-1] if not re.fullmatch(r"audio|layers|tiles|\d+-tile", f)]
+        return f"{above[-1]} {name_of(key)}" if above and p.get("named_by") == "folder" else name_of(key)
+
     def _named(self, p):
         """[(key, the name, what else says something about it)] of a pack. A search reads all of them, so they are worked out once."""
         index = self.index(p)
         known = id(index), p['title'], p['tags']  # an index is kept for good, so its id stays its own
         if known not in self._names:
-            self._names[known] = [(key, name_of(key), f"{p['title']} {p['tags']} {posixpath.dirname(key)} {_FONT_FEEL.get(re.split(r'[-!.]', posixpath.basename(key))[0], '')}")
-                                      for key in index]
+            first, hidden = self.rows(p) if p.get("frames") else ({}, ())
+            self._names[known] = [(key, first[key][0] if key in first else self._title(p, key), f"{first[key][1] if key in first else ''} {p.get('words', {}).get(key, '')} {p['title']} {p['tags']} {posixpath.dirname(key)} {_FONT_FEEL.get(re.split(r'[-!.]', posixpath.basename(key))[0], '')}")
+                                      for key in index if key not in hidden]
         return self._names[known]
 
     def _asset(self, p, key, score=0.0):
@@ -942,16 +969,20 @@ class GitPacks(Source):
         narrow = p.get("kind") if kind in NARROW.get(p.get("kind"), ()) else ""  # the user said what the pack holds: no guess
         if kind in NAMED_KINDS and kind != p.get("kind") and not narrow:
             guessed.add("kind")
-        return Asset(f"{p['id']}:{key}", self.name, name_of(key), kind, p["author"], p["page"], look=p["look"],
+        return Asset(f"{p['id']}:{key}", self.name, self._title(p, key), kind, p["author"], p["page"], look=p["look"],
                      view=view, guessed=frozenset(guessed),
-                     tile_px=p["tile_px"] if kind == "tileset" else 0, pack_tile_px=p["tile_px"], pack=p["title"], tags=p["tags"], formats=formats_of(kind, files),
+                     tile_px=p["tile_px"] if kind == "tileset" else 0, pack_tile_px=p["tile_px"], pack=p["title"], tags=" ".join(filter(None, [p["tags"], p.get("words", {}).get(key)])), formats=formats_of(kind, files),
                      made=p.get("made", ""), credit=p.get("credit", ""), narrow=narrow, triangles=triangles, metres=tuple(metres), detail=_metres(metres) if metres else "",
                      score=score, ref={"pack": p, "files": files})
 
     def search(self, query, kind):
         out = []
         for p in self.packs:
-            out += [self._asset(p, key, score) for key, name, context in self._named(p) if (score := match(query, name, context))]
+            first = self.rows(p)[0] if p.get("frames") else {}
+            for key, name, context in self._named(p):
+                if score := match(query, name, context):
+                    asset = self._asset(p, key, score)
+                    out.append(replace(asset, title=first[key][0], detail=first[key][1]) if key in first else asset)
         return of_kind(out, kind)
 
     def get(self, full_id):
@@ -1026,6 +1057,17 @@ class GitPacks(Source):
         if not p:
             raise AssetError(f"Unknown pack: {pack_id}. asset_sources with the source's name lists them.")
         return [self._asset(p, key) for key in self.index(p)]
+
+    def as_shown(self, found):
+        """What in_pack gave as a search shows it, the frames of an animation as one. -> [(asset, what else is known of it)]"""
+        out = []
+        for a in found:
+            p, key = a.ref["pack"], a.id.partition(":")[2]
+            first, hidden = self.rows(p) if p.get("frames") else ({}, ())
+            if key not in hidden:
+                title, detail = first.get(key, (a.title, a.detail))
+                out.append((replace(a, title=title, detail=detail), f"{detail if key in first else ''} {p.get('words', {}).get(key, '')}"))
+        return out
 
 
 _NAME = rb"(?<![\w.-])%s(?![\w.-])"  # a file name inside frame data, not the end of a longer one
@@ -3340,10 +3382,10 @@ def one_size(found):
 
 
 def some_of(pack_id, most):
-    """-> (up to so many assets that show what is in a pack, from each of its folders in turn; how many it holds), or ([], 0) for what is no pack.
+    """-> (up to so many assets that show what is in a pack, from each of its folders in turn, an animation of many files by its first; how many files it holds), or ([], 0) for what is no pack.
     Sounds and fonts only when there is nothing to see."""
     try:
-        inside = in_pack(pack_id)
+        inside, files = in_pack(pack_id, shown=True), len(in_pack(pack_id))
     except AssetError:
         return [], 0
     if not all(a.id.startswith((f"{pack_id}:", f"{pack_id}/")) for a in inside):  # the id of one file: some sources open its pack for that too
@@ -3353,7 +3395,7 @@ def some_of(pack_id, most):
     for a in seen:
         folders.setdefault(a.id.rpartition("/")[0], []).append(a)
     turns = [a for row in itertools.zip_longest(*map(_spread, folders.values())) for a in row if a]
-    return sorted(turns[:most], key=lambda a: a.id), len(inside)
+    return sorted(turns[:most], key=lambda a: a.id), files
 
 
 def _spread(row):
@@ -3368,8 +3410,11 @@ def _spread(row):
     return out
 
 
-def in_pack(pack_id, query=""):
+def in_pack(pack_id, query="", shown=False):
+    """shown: as a search shows it, an animation of many files as one result."""
     source, inner = _split(pack_id)
     if not hasattr(source, "in_pack"):
         raise AssetError(f"{source.name} has no packs to open, so not a pack: {pack_id}. Search there with source=\"{source.name}\".")
-    return [replace(a, score=score) for a in source.in_pack(inner) if (score := match(query, a.title, a.id.partition(":")[2]))]
+    found = source.in_pack(inner)
+    known = source.as_shown(found) if shown and hasattr(source, "as_shown") else [(a, "") for a in found]
+    return [replace(a, score=score) for a, more in known if (score := match(query, a.title, f"{a.id.partition(':')[2]} {more}"))]

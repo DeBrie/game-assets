@@ -217,7 +217,9 @@ stay in place. The reply explains what was skipped. Retry with `asset_lod` once 
 In web games, `asset-paths.json` keeps `"tree-oak": ["models/tree-oak.glb"]` and adds
 `"tree-oak.lod1": ["models/tree-oak.lod1.glb"]`, then `tree-oak.lod2` and so on for any further copies.
 For a style option, read that option's list.
-Use the original when the extra key is absent. The game decides when to switch.
+Use the original when the extra key is absent. For Three.js, the optional [web helper](docs/web-lod.md)
+can switch the geometry of a static model or an animated character by screen size or distance.
+It keeps the original meshes, rig and animation player in the scene.
 
 With Blender installed, pass `compare=True` to see the original and simplified models side by side
 in one pose, with the same camera and scale. For a closer look, ask for a visual check on one or more levels.

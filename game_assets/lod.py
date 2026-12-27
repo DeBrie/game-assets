@@ -1,4 +1,4 @@
-"""Optional mesh simplification for already-placed static GLBs."""
+"""Optional mesh simplification for already-placed GLBs."""
 import math
 import shutil
 import struct
@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import AssetError, glb
+from . import AssetError, glb, rig_lod
 
 
 _TRANSFORM = "KHR_texture_transform"
@@ -63,13 +63,11 @@ def _placements(doc, part):
 
 
 def _inspect(data):
-    """Count triangles and record each texture transform by mesh, primitive and map, independent of material numbering."""
+    """Count triangles and record each texture transform by mesh, primitive and map, independent of material numbering, and what a rig needs."""
     try:
         if len(data) < 20 or struct.unpack_from("<I", data, 8)[0] != len(data):
             raise ValueError
-        doc = glb.document(data)
-        if doc.get("animations") or doc.get("skins"):
-            raise AssetError("LOD generation only supports static GLB models, not animations or skins.")
+        doc, blob = glb.split(data)
         used = set(doc.get("extensionsUsed", []))
         required = set(doc.get("extensionsRequired", []))
         if used - {"KHR_materials_unlit", _TRANSFORM} or required - {_TRANSFORM} or not required <= used:
@@ -95,7 +93,7 @@ def _inspect(data):
             raise ValueError
         if placements and _TRANSFORM not in used:
             raise AssetError("KHR_texture_transform must be declared in extensionsUsed.")
-        return counts, (_TRANSFORM in used, _TRANSFORM in required, placements)
+        return counts, (_TRANSFORM in used, _TRANSFORM in required, placements), rig_lod.inspect(doc, blob)
     except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError, struct.error) as error:
         raise AssetError("This is not a readable GLB triangle model.") from error
 
@@ -125,16 +123,17 @@ def advice(triangles):
 
 def simplify(data, ratio):
     """Return simplified GLB bytes and achieved triangle counts; do not touch the project."""
-    before, original_placement = _inspect(data)
+    before, original_placement, original_rig = _inspect(data)
     if not 0 < ratio < 1:
         raise AssetError("ratio must be greater than 0 and less than 1.")
+    error_limit = "0.015" if original_rig is not None else "0.01"
     command = _command()
     try:
         with TemporaryDirectory(prefix="game-assets-lod-") as work:
             original, low = Path(work) / "original.glb", Path(work) / "lod.glb"
             original.write_bytes(data)
             subprocess.run(
-                [*command, "simplify", str(original), str(low), "--ratio", str(ratio), "--error", "0.01"],
+                [*command, "simplify", str(original), str(low), "--ratio", str(ratio), "--error", error_limit],
                 cwd=work, capture_output=True, check=True, timeout=60,
             )
             result = low.read_bytes()
@@ -142,11 +141,11 @@ def simplify(data, ratio):
         raise AssetError("LOD generation took more than 60 seconds. Nothing was changed.") from error
     except (subprocess.CalledProcessError, OSError) as error:
         raise AssetError("glTF Transform could not write an LOD for this GLB. Nothing was changed.") from error
-    after, placement = _inspect(result)
+    after, placement, rig = _inspect(result)
     if len(before) != len(after):
         raise AssetError("Simplification changed the number of mesh parts. No LOD was saved.")
     if original_placement != placement:
         raise AssetError("Simplification changed KHR_texture_transform or its UV sets. No LOD was saved.")
     if sum(after) >= sum(before):
         raise AssetError("Simplification did not reduce the triangle count within the error limit. No LOD was saved." + advice(sum(before)))
-    return result, sum(before), sum(after)
+    return rig_lod.preserve(data, result, original_rig, rig), sum(before), sum(after)

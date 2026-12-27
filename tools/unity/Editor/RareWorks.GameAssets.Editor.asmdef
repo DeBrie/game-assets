@@ -1,7 +1,7 @@
 {
     "name": "RareWorks.GameAssets.Editor",
     "rootNamespace": "RareWorks.GameAssets",
-    "references": [],
+    "references": ["RareWorks.GameAssets"],
     "includePlatforms": ["Editor"],
     "excludePlatforms": [],
     "allowUnsafeCode": false,

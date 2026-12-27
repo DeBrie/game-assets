@@ -4146,6 +4146,30 @@ def _moving_grid(*, low=False, skinned=True, animated=True, delayed_bend=False):
     return glb.rebuilt(doc, blob)
 
 
+@pytest.mark.skipif(not os.environ.get("GAME_ASSETS_UNITY"), reason="set GAME_ASSETS_UNITY to a Unity editor executable")
+def test_unity_native_lod_group(game, library):
+    project.set_style(game, {"engine": "unity"})
+    library("grids", {"LICENSE": "CC0", "static.glb": _moving_grid(skinned=False, animated=False), "moving.glb": _moving_grid()})
+    for slot in ("static", "moving"):
+        project.place(game, f"library:grids:{slot}", slot)
+        levels, _, _ = project.make_lods(game, slot, [0.6, 0.25])
+        assert len(levels) == 2
+
+    tests = Path(__file__).parent
+    dependencies = {"com.rareworks.game-assets": "file:" + (tests.parent / "tools/unity").as_posix(),
+                    "com.unity.modules.physics": "1.0.0", "com.unity.modules.animation": "1.0.0", "com.unity.modules.imgui": "1.0.0"}
+    editor = os.environ["GAME_ASSETS_UNITY"]
+    version = subprocess.check_output([editor, "-version"], timeout=30, text=True).strip()
+    put(game, {"ProjectSettings/ProjectVersion.txt": f"m_EditorVersion: {version}\n".encode(),
+               "Packages/manifest.json": json.dumps({"dependencies": dependencies}).encode(),
+               "Assets/Editor/LodChecks.cs": (tests / "unity/LodChecks.cs").read_bytes()})
+    log = game / "unity.log"
+    result = subprocess.run([editor, "-batchmode", "-disableUnityAnalytics", "-quit", "-projectPath", str(game),
+                             "-executeMethod", "LodChecks.Run", "-logFile", str(log)], timeout=480)
+    output = log.read_text(encoding="utf-8", errors="replace")
+    assert result.returncode == 0 and "Unity LOD checks passed" in output, output[-4000:]
+
+
 @pytest.mark.skipif(not os.environ.get("GAME_ASSETS_BLENDER"), reason="set GAME_ASSETS_BLENDER to run the render regression")
 def test_lod_quality_real_blender_bend_only_in_second_pose(tmp_path):
     # Both meshes are flat until halfway through Lift. The coarse mesh loses

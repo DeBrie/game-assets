@@ -9,6 +9,7 @@ const KINDS := {"Models": "model", "Surfaces": "texture", "Skies": "hdri", "Spri
 	"Effects": "effect", "Sounds": "audio", "Voices": "voice", "Fonts": "font", "Animations": "animation", "Everything": ""}
 const COLORS := ["Any color", "Red", "Orange", "Yellow", "Green", "Turquoise", "Blue", "Purple", "Pink", "Brown", "Beige", "Gold", "White", "Gray", "Black"]
 const PAGE := 12
+const LOD := preload("lod.gd")
 
 var undo: EditorUndoRedoManager
 var kind := OptionButton.new()
@@ -87,8 +88,11 @@ func _ready() -> void:
 	place.pressed.connect(put)
 	ask.dialog_autowrap = true
 	ask.min_size = Vector2i(420, 0) * int(ceil(EditorInterface.get_editor_scale()))
+	var lod := Button.new()
+	lod.text = "Set up LODs for selection"
+	lod.pressed.connect(set_up_lods)
 	agent.dock = self
-	for control: Node in [kind, words, color, credit, like, search, says, found, more, about, goes, slot, in_scene, place, agent.allow, ask, agent]:
+	for control: Node in [kind, words, color, credit, like, search, says, found, more, about, goes, slot, in_scene, place, lod, agent.allow, ask, agent]:
 		add_child(control)
 	var system := EditorInterface.get_resource_filesystem()
 	if system.has_signal("resources_reimporting"):  # Godot 4.3
@@ -555,3 +559,46 @@ func sky(a: Dictionary, name: String, picture: Texture2D, root: Node) -> String:
 	undo.add_undo_property(world, "environment", world.environment)
 	undo.commit_action()
 	return "It is the sky of your scene."
+
+
+## Only the configuration is saved. Deleting it leaves the GLB instance as it was.
+func set_up_lods() -> void:
+	if _importing(EditorInterface.get_resource_filesystem()):
+		says.text = "Wait for Godot to finish importing the models, then try again."
+		return
+	var root := EditorInterface.get_edited_scene_root()
+	var selected := EditorInterface.get_selection().get_selected_nodes()
+	if selected.size() != 1 or not selected[0] is Node3D or selected[0].owner != root:
+		says.text = "Select one GLB instance in the open scene."
+		return
+	var model: Node3D = selected[0]
+	var files := LOD.paths(model.scene_file_path, listed().get("assets", {}))
+	var plan := LOD.prepare(model, files)
+	if "error" in plan:
+		says.text = plan.error
+		return
+	var config: Node
+	for child in model.get_children():
+		if child.get_script() == LOD:
+			config = child
+			break
+	undo.create_action("Game Assets: configure LODs", UndoRedo.MERGE_DISABLE, root)
+	if config:
+		undo.add_do_property(config, "levels", files)
+		undo.add_undo_property(config, "levels", config.levels)
+	else:
+		config = LOD.new()
+		config.name = "GameAssetsLOD"
+		config.levels = files
+		undo.add_do_method(model, "add_child", config, true)
+		undo.add_do_property(config, "owner", root)
+		undo.add_do_reference(config)
+		undo.add_undo_method(model, "remove_child", config)
+	undo.commit_action()
+	EditorInterface.get_selection().clear()
+	EditorInterface.get_selection().add_node(config)
+	var cuts: PackedFloat32Array = config.thresholds(plan.size)
+	if cuts.is_empty():
+		says.text = "Adjust Distances to match the levels, or clear the array for automatic switching."
+	else:
+		says.text = "Switch at %s metres. Adjust Distances in the Inspector or delete this node to remove switching." % agent._numbers(Array(cuts), ", ")

@@ -197,6 +197,10 @@ render the pair, you still get the simplified GLB.
 
 The error limit can leave more triangles than the requested ratio. The tool reports the actual
 count and writes nothing if it cannot simplify the mesh. Rigging, animation, morph targets and external data are unsupported.
+Static GLBs can use `KHR_texture_transform`, whether optional or required. Before saving, the tool checks
+each transformed map's offset, rotation, scale and UV sets against the original. If the simplifier changes
+or drops a transform, it leaves any previous copy in place. Texture atlasing still skips this extension.
+
 The copy shares the original's license record. Replacing, finalizing or removing a slot removes its old copy.
 After finalizing, run `asset_lod` again to simplify the new model. The tool leaves your source file and credits alone.
 If the copy goes missing, run `asset_lod` again after restoring the original.

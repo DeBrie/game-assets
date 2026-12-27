@@ -356,6 +356,7 @@ def _reason(why):
 
 @exclusive
 def set_style(root, changes):
+    lod.check_setting(changes.get("lod"))
     data = load(root)
     changes = changes | {"why": _reason(changes.get("why", ""))}
     style = {"look": UNDECIDED, "view": UNDECIDED} | data["style"] | {k: v for k, v in changes.items() if v not in ("", 0, None)}
@@ -551,7 +552,7 @@ def _text_hash(content):
     return hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
 
 
-def _place(root, data, slot, kind, files, entry):
+def _place(root, data, slot, kind, files, entry, lod_setting=None, lod_notes=None):
     """Writes the files and the manifest. Never overwrites a file this tool did not place."""
     if not data["style"]:
         raise AssetError("This project has no style yet. Call project_style first with the engine; look and view can stay undecided.")
@@ -589,6 +590,8 @@ def _place(root, data, slot, kind, files, entry):
         metas = {f"{folder}/{name}/{f}": c for f, c in more.items()}
     if changed and entry.get("material") != mine:
         raise AssetError(f"{mine} (slot {slot}) was changed by hand, and the new files would take its place. Move it somewhere safe first; nothing was replaced.")
+    if kind == "model" and lod_setting is not None:
+        entry["lod_setting"] = lod_setting
     placed = _where(folder, name, files)
     for rel in placed:
         if inside(root, rel).exists() and rel not in old_files:
@@ -598,15 +601,55 @@ def _place(root, data, slot, kind, files, entry):
                                     "files": {rel: hashlib.sha256(c).hexdigest() for rel, c in placed.items()}}
     if changed:  # the hash of what the tool made, not of the user's version: that is how it is known as theirs next time too
         data["assets"][slot]["files"][mine] = old_files[mine]
+    setting = entry.get("lod_setting", data["style"].get("lod"))
+    rebuild = kind == "model" and setting not in (None, "off")
+    # Leave existing LODs in place while simplifying. Unity can notice even a
+    # temporary deletion and discard the GUID and import settings in the .meta.
+    pending = {}
+    if rebuild and old and original_files(old) == list(placed):
+        pending = {level["path"]: old_files[level["path"]] for level in _lods(old) if level["path"] in gone}
     with all_or_nothing(root, [*placed, *metas, *gone, *(f"{rel}.meta" for rel in gone)]):
         for rel, content in (metas | placed).items():  # the .meta first, so Unity never makes up its own
             net.write_atomic(inside(root, rel), content)
         for rel in gone:
-            inside(root, rel).unlink(missing_ok=True)
-            inside(root, f"{rel}.meta").unlink(missing_ok=True)
+            if rel not in pending:
+                inside(root, rel).unlink(missing_ok=True)
+                inside(root, f"{rel}.meta").unlink(missing_ok=True)
         save(root, data)
+        if rebuild:
+            kept, note = _placed_lods(root, slot, setting, pending)
+            gone = [rel for rel in gone if rel not in kept]
+            if lod_notes is not None:
+                lod_notes.append(note)
+        elif kind != "model" and lod_setting not in (None, "off") and lod_notes is not None:
+            lod_notes.append(f"Skipped LODs for {slot}. Only GLB models can have lower-detail copies.")
     _tidy(root, gone)
     return list(placed), gone
+
+
+def _placed_lods(root, slot, setting, pending):
+    """The full-detail placement is the rollback point for this optional export."""
+    try:
+        lod.check_setting(setting)
+        levels, skipped, credit = _make_lods(root, slot, setting, pending=pending)
+    except Exception as error:
+        note = f"Skipped LODs for {slot}. Kept the full-detail model. {error}"
+        kept = set()
+        for rel, digest in pending.items():
+            # Discard stale copies, but never delete an edit made during the export.
+            path = inside(root, rel)
+            linked = (root / rel).is_symlink() or (root / f"{rel}.meta").is_symlink()
+            if linked or (path.exists() and sha(path) != digest):
+                kept.add(rel)
+                note += f" Kept {rel} and its metadata for manual review."
+                continue
+            path.unlink(missing_ok=True)
+            inside(root, f"{rel}.meta").unlink(missing_ok=True)
+        return kept, note
+    note = lod.report(levels, skipped)
+    if credit:
+        note += " Keep the credit and note the mesh simplification when distributing these copies."
+    return {level["path"] for level in levels}, note
 
 
 def _check_free(root, data, slot, replace):
@@ -769,7 +812,8 @@ def _fetch(source, asset, other, fmt, resolution, clips, cut, pieces, plays="", 
     return files, added, took, cut, hashlib.sha256("".join(hashlib.sha256(c).hexdigest() for c in came).encode()).hexdigest() if cut or other or clips or max_px or form or files != came_as else "", more
 
 
-def place(root, asset_id, slot, fmt="", resolution="1k", replace=False, why="", moves="", clips="", cut="", pieces="", plays="", max_px=0, sound=""):
+def place(root, asset_id, slot, fmt="", resolution="1k", replace=False, why="", moves="", clips="", cut="", pieces="", plays="", max_px=0, sound="", *, lod_setting=None, lod_notes=None):
+    lod.check_setting(lod_setting)
     data = load(root)
     why = _reason(why)
     _check_free(root, data, slot, replace)
@@ -882,12 +926,11 @@ def place(root, asset_id, slot, fmt="", resolution="1k", replace=False, why="", 
             kind = "ui"
         if kind == "model" and labeled.narrow == "animation":  # clips kept in models/: still clips for the fit check
             entry["animation"] = True
-        return *_place(root, data, slot, kind, files, entry), asset, proof
+        return *_place(root, data, slot, kind, files, entry, lod_setting, lod_notes), asset, proof
 
 
-@exclusive
-def _model_copies(root, slot, kind, build):
-    """Build from the original, even when the slot already has other optional copies."""
+def _model_copies(root, slot, kind, build, *, pending=None):
+    """Build from the original. The caller holds the project lock."""
     data = load(root)
     entry = data["assets"].get(slot)
     if kind == "lod" and entry and entry["status"] == "final":
@@ -908,6 +951,10 @@ def _model_copies(root, slot, kind, build):
     source = inside(root, original)
     if not source.is_file():
         raise AssetError(f"{original} is missing. Restore it before making a copy.")
+    if pending:
+        # Only the in-memory copy gets the old hashes, for the same edit and
+        # ownership checks as a manual regeneration.
+        entry["files"].update(pending)
     _unchanged(root, entry, slot)
 
     def path(i):
@@ -915,12 +962,11 @@ def _model_copies(root, slot, kind, build):
         return original.removesuffix(".glb") + suffix
 
     if kind == "lod":
-        previous = _lods(entry)
+        previous = pending or [level["path"] for level in _lods(entry)]
     else:
-        previous = [entry["atlas"]] if "atlas" in entry else []
+        previous = [entry["atlas"]["path"]] if "atlas" in entry else []
     managed = set()
-    for i, record in enumerate(previous, 1):
-        rel = record["path"]
+    for i, rel in enumerate(previous, 1):
         if rel != path(i) or rel not in entry["files"]:
             raise AssetError(f"Slot {slot} has inconsistent {kind} paths. Nothing was changed.")
         managed.add(rel)
@@ -968,14 +1014,16 @@ def _model_copies(root, slot, kind, build):
     return records, report, entry.get("credit", "")
 
 
+@exclusive
 def make_lods(root, slot, ratios, *, models=None):
     """Build every level from the same source and replace the old set in one step."""
-    if not ratios or any(not isinstance(r, (int, float)) or not 0 < r < 1 for r in ratios):
-        raise AssetError("Give at least one ratio, each greater than 0 and less than 1.")
-    if any(a <= b for a, b in zip(ratios, ratios[1:])):
-        raise AssetError("Give distinct ratios in descending order, for example [0.75, 0.5, 0.25].")
+    lod.check_ratios(ratios)
+    return _make_lods(root, slot, ratios, models=models)
 
+
+def _make_lods(root, slot, setting, *, models=None, pending=None):
     def build(data):
+        ratios = lod.automatic_ratios(data) if setting == "auto" else setting
         copies, skipped = [], []
         last_count = None
         for ratio in ratios:
@@ -1005,7 +1053,7 @@ def make_lods(root, slot, ratios, *, models=None):
             models.extend(result for result, _ in copies)
         return copies, skipped
 
-    return _model_copies(root, slot, "lod", build)
+    return _model_copies(root, slot, "lod", build, pending=pending)
 
 
 def make_lod(root, slot, ratio=0.5, *, models=None):
@@ -1014,6 +1062,7 @@ def make_lod(root, slot, ratio=0.5, *, models=None):
     return level["path"], level["original_triangles"], level["triangles"], credit
 
 
+@exclusive
 def make_atlas(root, slot, *, join_meshes=False):
     """Pack compatible material maps into a copy of the slot's model."""
     def build(data):
@@ -1058,9 +1107,10 @@ def _credit_kept(old, files, title, author, license, source):
 
 
 @exclusive
-def finalize(root, slot, path, author, license, source, title="", same_feet=False):
+def finalize(root, slot, path, author, license, source, title="", same_feet=False, *, lod_setting=None):
     """Swaps a placeholder for the real art, in the same place. same_feet: moves the drawing in its picture, or the model on its pivot, so it stands where the old one stood.
     -> (files, lines about where it stands)"""
+    lod.check_setting(lod_setting)
     data = load(root)
     old = data["assets"].get(slot)
     if not old:
@@ -1127,7 +1177,10 @@ def finalize(root, slot, path, author, license, source, title="", same_feet=Fals
         said = [*said, f"It asks for credit: the game must show the line in {CREDITS} under 'Credits the game must show'. The user has to know that."]
     elif "credit" in (why := licenses.classify(license)["reason"]):
         said = [*said, f"No credit line was written, look at its license with the user: {why}. For a credit license, give its full name, like CC-BY-4.0."]
-    return _place(root, data, slot, old["kind"], files, entry)[0], said
+    if lod_setting is None:
+        lod_setting = old.get("lod_setting")
+    placed, _ = _place(root, data, slot, old["kind"], files, entry, lod_setting, said)
+    return placed, said
 
 
 FITS = 0.9  # share of an animation's bones a character must have for its clips to play

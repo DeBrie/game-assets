@@ -61,6 +61,7 @@ class Asset:
     guessed: frozenset = frozenset()  # which of kind, look, view and tile_px were read from a title, so they can be wrong
     pack: str = ""
     tags: str = ""
+    about: str = ""     # what its maker wrote about it, in sentences: it is found by them, but not named so
     formats: list = field(default_factory=list)
     detail: str = ""
     made: str = ""      # set when the maker says AI made it; stores like Steam ask
@@ -409,8 +410,8 @@ _PRINTS = {"painting", "engraving", "print", "etching", "portrait", "museum", "d
 
 
 def words_met(query, asset):
-    """How many of the words it is named with, or with a word that means the same."""
-    has = set(tokens(f"{asset.title} {asset.pack} {asset.tags} {asset.id}"))
+    """How many of the words it is named or described with, or with a word that means the same."""
+    has = set(tokens(f"{asset.title} {asset.pack} {asset.tags} {asset.id} {asset.about}"))
     return sum(w in has or joined(w, has) or any(w in g and g & has for g in _SAME) for w in dict.fromkeys(tokens(query)) if w not in _STOP)
 
 
@@ -1774,11 +1775,12 @@ class Set3D(Source):
 class Fsd50k(HubCopy):
     """Recorded sounds that people uploaded to Freesound, sorted by a university; only the clips under CC0 or CC-BY."""
     name = "fsd50k"
+    LITTLE = frozenset("a an the of in on at to by from into onto with is are and or".split())  # not "up" or "over": level up, game over
 
     @staticmethod
     @lru_cache(maxsize=1)
     def _index():
-        """{"dataset": "name@commit", "clips": {id: [title, words, maker, credit license or "", split, half the sha256, seconds]}}"""
+        """{"dataset": "name@commit", "clips": {id: [title, words, maker, credit license or "", split, half the sha256, seconds, what its maker wrote about it or ""]}}"""
         return json.loads((Path(__file__).parent / "fsd50k-index.json").read_text(encoding="utf-8"))
 
     @property
@@ -1786,18 +1788,28 @@ class Fsd50k(HubCopy):
         return f"FSD50K on Hugging Face, {len(self._index()['clips']):,} recorded sounds (effects, animals, nature, machines, instruments, voices), CC0, or CC-BY that asks for credit"
 
     def _asset(self, key, score=0.0):
-        title, words, maker, credit, _, _, seconds = self._index()["clips"][key]
-        return Asset(f"{self.name}:{key}", self.name, title, "audio", maker, f"https://freesound.org/s/{key}/", tags=words, formats=["wav"], credit=credit,
-                     detail=f"{seconds:g} s, recorded", score=score, ref={"key": key})
+        title, words, maker, credit, _, _, seconds, about = self._index()["clips"][key]
+        return Asset(f"{self.name}:{key}", self.name, title, "audio", maker, f"https://freesound.org/s/{key}/", tags=words, about=about, formats=["wav"], credit=credit,
+                     detail=f"{seconds:g} s, recorded" + (f', its maker wrote: "{about}"' if about else ""), score=score, ref={"key": key})
+
+    @staticmethod
+    def _score(query, telling, clip):
+        """Its name and labels first. A word that only stands in what its maker wrote counts less: "recorded while a dog slept" is no dog."""
+        title, words, about = clip[0], clip[1], clip[7]
+        called = match(query, title, words)
+        if not about or not telling or not (described := match(telling, title, f"{words} {about}")):
+            return called
+        return called + 0.4 * max(described - match(telling, title, words), 0)  # both without the filler, so only the description makes a difference
 
     def _file(self, asset):
-        *_, split, half, _ = self._index()["clips"][asset.ref["key"]]
+        split, half = self._index()["clips"][asset.ref["key"]][4:6]
         return f"clips/{split}/{asset.ref['key']}.wav", "half of sha256", half
 
     def search(self, query, kind):
         if kind not in ("", "audio"):
             return []
-        return [self._asset(k, score) for k, c in self._index()["clips"].items() if (score := match(query, c[0], c[1]))]
+        telling = " ".join(w for w in query.split() if w.lower() not in self.LITTLE)  # every sentence has some of these
+        return [self._asset(k, score) for k, c in self._index()["clips"].items() if (score := self._score(query, telling, c))]
 
     def get(self, rest):
         if rest not in self._index()["clips"]:

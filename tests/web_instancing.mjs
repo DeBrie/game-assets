@@ -63,6 +63,24 @@ const lod = await autoLod({}, "prop", a);
 assert.match(instanceCopies(THREE, parent, [a, b]).skipped[0].reason, /autoLod/);
 lod.remove();
 
+// The object-space normal shader omits the per-instance rotation.
+const mapped = new THREE.Mesh(mesh.geometry, new THREE.MeshStandardMaterial({
+    normalMap: new THREE.Texture(), normalMapType: THREE.ObjectSpaceNormalMap,
+}));
+const rotated = mapped.clone();
+rotated.rotation.z = Math.PI / 2;
+parent.add(mapped, rotated);
+const separate = instanceCopies(THREE, parent, [mapped, rotated]);
+assert.equal(separate.batches.length, 0);
+assert.deepEqual(separate.skipped.map(item => item.root), [mapped, rotated]);
+assert.match(separate.skipped[0].reason, /object-space normal map/i);
+assert.ok(mapped.visible && rotated.visible);
+mapped.material.normalMapType = THREE.TangentSpaceNormalMap;
+const tangent = instanceCopies(THREE, parent, [mapped, rotated]);
+assert.equal(tangent.batches.length, 1);
+tangent.remove();
+parent.remove(mapped, rotated);
+
 const rejected = [
     [new THREE.SkinnedMesh(), /skin/],
     [new THREE.LOD(), /LOD/],

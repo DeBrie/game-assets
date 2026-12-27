@@ -16,6 +16,9 @@ function unsupported(THREE, node) {
     const material = node.material;
     if (Array.isArray(material) || material.transparent || material.transmission || material.isShaderMaterial)
         return "Multiple, transparent, transmissive or shader materials";
+    // Three.js transforms these sampled normals with the batch's normal matrix alone.
+    if (material.normalMap && material.normalMapType === THREE.ObjectSpaceNormalMap)
+        return "Object-space normal map";
     if (node.customDepthMaterial || node.customDistanceMaterial ||
         material.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ||
         material.onBeforeRender !== THREE.Material.prototype.onBeforeRender ||

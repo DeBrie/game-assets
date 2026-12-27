@@ -47,6 +47,8 @@ remain in the scene graph. Keep collision separate and exclude the hidden copies
 - Pass the loader's `animations` array because clips can live outside the scene. Leave out anything
   animated by your own code. Skinned meshes, morphs, hidden parts, mirrored or sheared transforms,
   transparent or multi-material meshes, custom shaders and existing instances are skipped.
+- Object-space normal maps can give rotated instances the wrong lighting, so those props stay
+  separate. Tangent-space normal maps work with instancing.
 
 ## When to split by area
 

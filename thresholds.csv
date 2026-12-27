@@ -1,0 +1,67 @@
+model,target_percent,error_limit,status,triangles,reduction_percent,bytes,joints,clips,identical_rig,identical_clips,retained_attributes,identical_images,validation_errors,warnings,codes,views,min_iou_percent,mean_iou_percent,mean_rgb_difference,sha256
+knight,100,,source,6952,0.0,3659532,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,100.0,100.0,0.0,60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168
+knight,20,0.01,saved,5048,27.39,3582716,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,99.6007,99.775,1.5,ccce88da4d228105aef853a293ea0728b2e63b166167820e547dc1e652da0ba7
+knight,20,0.015,saved,4332,37.69,3552548,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,99.338,99.565,2.447,da1c71d518d84cc5accf1ba112a01e4890b9545cb180cd424ce549537ed4b48a
+knight,20,0.02,saved,3734,46.29,3525072,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,98.8792,99.109,4.495,fcaa119b31d7da7875c5b57a2dbd241bab51242c86100ee5547a4c46df4e31dc
+knight,20,0.03,saved,2937,57.75,3489004,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,98.1157,98.451,7.18,73447724d7fe76ff47ac29b2e24f6be46e7adcab6f2fb69f3de8d4624333c7d7
+knight,20,0.05,saved,2499,64.05,3469184,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,93.0316,94.237,10.326,2f494bff1fe4a0f88a1b858a497e485da17a19224472a3a7960dc1addf978161
+knight,50,0.01,saved,5057,27.26,3582848,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,99.6007,99.775,1.492,9c28241ac0d223f65ab2c5018fdeac4b1caae280360cb4fa4a84c70305daeab1
+knight,50,0.015,saved,4406,36.62,3555196,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,99.338,99.566,2.38,7bbae2a8b9f265ec51496a425037ee0725f9e5c4c7c3264840b9c16189a128da
+knight,50,0.02,saved,4018,42.2,3536948,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,98.9683,99.178,4.248,394ae01e43741d2ca5a3c451cc64117b0e450719ba36bb2855a459cd76a4c59f
+knight,50,0.03,saved,3644,47.58,3520852,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,98.3913,98.713,6.121,bf379aea6b29679ce817253bb3f54b5e8465d496f101a3cc243856e724e5dc24
+knight,50,0.05,saved,3548,48.96,3517300,41,76,True,True,True,True,0,6,NODE_SKINNED_MESH_NON_ROOT,18,95.2091,96.135,7.582,9dc06b210913890b56593df0cd65eaea80b51fa409d3bb897875d1a0af2d27b0
+mage,100,,source,4588,0.0,4761048,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,100.0,100.0,0.0,e05b0f5cfa395271c9f75fd07c0a0613c56f401ece4ab644e080001a79971075
+mage,20,0.01,saved,3662,20.18,4721464,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,99.6238,99.765,0.739,816233f154d332d92734a2aa08df6637369e334a6a542243e96bf9012434d339
+mage,20,0.015,saved,2948,35.75,4692624,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,99.0784,99.416,1.795,7b75354328b74ed49da08de05ff8a48c01bf0b57602b2d7ec81ba824b13cd9ad
+mage,20,0.02,saved,2510,45.29,4673980,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,98.0118,98.607,2.866,d71cc7cca9a1fa894efc373043b6e93c2ba489bab7391da86cfa4c5226779513
+mage,20,0.03,saved,1892,58.76,4646572,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,96.9867,97.564,5.042,163d6c62b1d94bf30f15476b338050dfce96669e27b074671f84a7381e98b132
+mage,20,0.05,saved,1554,66.13,4630684,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,95.383,96.21,7.535,b2be4e5c69864241d802bca64444309cc719cfa1e5970a14fef1b837c7081e13
+mage,50,0.01,saved,3662,20.18,4721464,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,99.6238,99.765,0.739,816233f154d332d92734a2aa08df6637369e334a6a542243e96bf9012434d339
+mage,50,0.015,saved,2956,35.57,4692880,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,99.1189,99.441,1.784,2186dfd8e383a24df6fbf1e9e5f38bc60fb944f0c008ac8e6ed048fe69293cf0
+mage,50,0.02,saved,2697,41.22,4682440,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,98.4417,98.885,2.551,e1498b7581ab1922a4d2037b1fa0e8fa2d0e44a2639a3bcbcccb1b359d2524a1
+mage,50,0.03,saved,2529,44.88,4674068,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,98.1859,98.522,3.661,fa4f990093d04d01533cc39e5f777492ba2e5322c26f253c610cba07093ced86
+mage,50,0.05,saved,2427,47.1,4669484,41,95,True,True,True,True,0,8,NODE_SKINNED_MESH_NON_ROOT,18,97.1246,97.673,5.335,1251b7668e1b68530c15643710bfdc702334739a22bb794da13cc15be0026646
+barrel,100,,source,1047,0.0,73628,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.0,d3ad760d5005500a8755e5a816e574dd7e4227c5bb038685a3cb0ab2ad8bb6cb
+barrel,20,0.01,saved,1013,3.25,72384,0,0,True,True,True,True,0,0,,2,99.9323,99.944,0.144,5ad045c387a9b20e2f2ae1b7bd1e732b93c166235dbfd524c4718e8e4eda68a9
+barrel,20,0.015,saved,943,9.93,69592,0,0,True,True,True,True,0,0,,2,99.8448,99.85,0.996,d65a00d6ad432a12c1435140b66809761cbd3215cdc79d309e07c6a463915e49
+barrel,20,0.02,saved,917,12.42,68540,0,0,True,True,True,True,0,0,,2,99.6423,99.705,1.614,831b81e706b90cd68692b21dc537e7a1e56a02298fca3d8d65b2ef999975a1f8
+barrel,20,0.03,saved,835,20.25,65228,0,0,True,True,True,True,0,0,,2,99.4048,99.502,2.762,8341ef96dd63debcd5cf1cb0ed72a960a891a701ad757fb2dc613fff40808e5d
+barrel,20,0.05,saved,715,31.71,60604,0,0,True,True,True,True,0,0,,2,97.9724,98.006,10.798,b2a008654c2858c90fdb4061f433645d475fc42b4d379639b3fc8b752177ee49
+barrel,50,0.01,saved,1013,3.25,72384,0,0,True,True,True,True,0,0,,2,99.9323,99.944,0.144,5ad045c387a9b20e2f2ae1b7bd1e732b93c166235dbfd524c4718e8e4eda68a9
+barrel,50,0.015,saved,943,9.93,69592,0,0,True,True,True,True,0,0,,2,99.8448,99.85,0.996,d65a00d6ad432a12c1435140b66809761cbd3215cdc79d309e07c6a463915e49
+barrel,50,0.02,saved,917,12.42,68540,0,0,True,True,True,True,0,0,,2,99.6423,99.705,1.614,831b81e706b90cd68692b21dc537e7a1e56a02298fca3d8d65b2ef999975a1f8
+barrel,50,0.03,saved,835,20.25,65228,0,0,True,True,True,True,0,0,,2,99.4048,99.502,2.762,8341ef96dd63debcd5cf1cb0ed72a960a891a701ad757fb2dc613fff40808e5d
+barrel,50,0.05,saved,715,31.71,60604,0,0,True,True,True,True,0,0,,2,97.9724,98.006,10.798,b2a008654c2858c90fdb4061f433645d475fc42b4d379639b3fc8b752177ee49
+chest,100,,source,728,0.0,81412,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.0,f72fd2201cd42ad399928a0b7bcc34d5b0e6d0624aeaf824fef81852109955f8
+chest,20,0.01,saved,655,10.03,77504,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.247,1bc4dc2381306e87e8f7407fa851bc0bb22767755dfe37f1f9a79eb625daf655
+chest,20,0.015,saved,627,13.87,76088,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.338,234148cc6038ee104028a94f5e4f5e9dcb49719326c4f908ea30e8ab13d88d2f
+chest,20,0.02,saved,627,13.87,76088,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.338,b75f01f37849148e2e6bb5d93fda8580ce9c88b84c4253a40c0df69bf4030cfe
+chest,20,0.03,saved,619,14.97,75656,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.449,569438d4c3954ac3ae7ca25bd1e55e643760206275d7d183967c9ac35379fcfd
+chest,20,0.05,saved,607,16.62,75008,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.704,795175b2d20a1f4189f136bc3ab08907d7c45d33d812b4fac884dab8c54e1739
+chest,50,0.01,saved,655,10.03,77504,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.247,1bc4dc2381306e87e8f7407fa851bc0bb22767755dfe37f1f9a79eb625daf655
+chest,50,0.015,saved,627,13.87,76088,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.338,234148cc6038ee104028a94f5e4f5e9dcb49719326c4f908ea30e8ab13d88d2f
+chest,50,0.02,saved,627,13.87,76088,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.338,b75f01f37849148e2e6bb5d93fda8580ce9c88b84c4253a40c0df69bf4030cfe
+chest,50,0.03,saved,619,14.97,75656,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.449,569438d4c3954ac3ae7ca25bd1e55e643760206275d7d183967c9ac35379fcfd
+chest,50,0.05,saved,607,16.62,75008,0,0,True,True,True,True,0,0,,2,100.0,100.0,0.704,795175b2d20a1f4189f136bc3ab08907d7c45d33d812b4fac884dab8c54e1739
+guard,100,,source,956,0.0,393060,31,12,True,True,True,True,0,2,"NODE_SKINNED_MESH_NON_ROOT,NODE_SKINNED_MESH_LOCAL_TRANSFORMS",0,,,,b5da53738f593def15014a1c070d05b517e2145b494147c1d5b10eabcb9ad9c9
+fox,100,,source,1848,0.0,590112,51,12,True,True,True,True,1,2,"SKIN_SKELETON_INVALID,NODE_SKINNED_MESH_NON_ROOT,NODE_SKINNED_MESH_LOCAL_TRANSFORMS",0,,,,1785e9ce836107276853a8a8183d7c6fa14e5befbd105d79be1fb7e38de9f446
+guard,50,0.01,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,50,0.015,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,50,0.02,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,50,0.03,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,50,0.05,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+fox,50,0.01,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,50,0.015,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,50,0.02,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,50,0.03,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,50,0.05,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+guard,20,0.01,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,20,0.015,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,20,0.02,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,20,0.03,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+guard,20,0.05,Simplification did not reduce the triangle count within the error limit. No LOD was saved. This model is already light. A separate LOD may help little unless many copies are visible.,,,,,,,,,,,,,,,,,
+fox,20,0.01,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,20,0.015,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,20,0.02,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,20,0.03,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,
+fox,20,0.05,The skeleton root does not contain all skin joints. Repair the rig before making an LOD.,,,,,,,,,,,,,,,,,

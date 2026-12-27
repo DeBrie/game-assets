@@ -1,0 +1,45 @@
+Offline suite with glTF Transform 4.5.1 on PATH
+python -m pytest -q -n 6 --tb=short
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 10%]
+........................................................................ [ 20%]
+........................................................................ [ 30%]
+........................................................................ [ 40%]
+........................................................................ [ 50%]
+........................................................................ [ 60%]
+........................................................................ [ 70%]
+........................................................................ [ 80%]
+........................................................................ [ 90%]
+......................................................................   [100%]
+718 passed in 20.09s
+
+Project tests at 50% and 20%
+knight-50-0.015 match 6952 4406 3555196
+knight-20-0.015 match 6952 4332 3552548
+mage-50-0.015 match 4588 2956 4692880
+mage-20-0.015 match 4588 2948 4692624
+barrel-50-0.01 match 1047 1013 72384
+barrel-20-0.01 match 1047 1013 72384
+chest-50-0.01 match 728 655 77504
+chest-20-0.01 match 728 655 77504
+guard 0.5 rejected as expected
+guard 0.2 rejected as expected
+fox 0.5 rejected as expected
+fox 0.2 rejected as expected
+knightfbx 0.5 rejected as expected
+knightfbx 0.2 rejected as expected
+chestfbx 0.5 rejected as expected
+chestfbx 0.2 rejected as expected
+Project audit clean. Sources, licence checks and credits unchanged.
+
+Khronos glTF Validator output (file, errors, warnings, issue codes)
+final231/barrel-20-0.01.glb 0 0
+final231/barrel-50-0.01.glb 0 0
+final231/chest-20-0.01.glb 0 0
+final231/chest-50-0.01.glb 0 0
+final231/knight-20-0.015.glb 0 6 NODE_SKINNED_MESH_NON_ROOT
+final231/knight-50-0.015.glb 0 6 NODE_SKINNED_MESH_NON_ROOT
+final231/mage-20-0.015.glb 0 8 NODE_SKINNED_MESH_NON_ROOT
+final231/mage-50-0.015.glb 0 8 NODE_SKINNED_MESH_NON_ROOT

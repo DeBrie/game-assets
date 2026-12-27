@@ -3080,6 +3080,138 @@ def lod_model(library):
     return asset.id, original
 
 
+def test_lod_levels_use_original_and_skip_redundant_results(game, lod_model, monkeypatch):
+    asset, original = lod_model
+    [base], *_ = project.place(game, asset, "mesh")
+    credits = (game / project.CREDITS).read_bytes()
+    sizes = {0.95: 8, 0.75: 7, 0.6: 7, 0.5: 6, 0.25: 4}
+    requests = []
+
+    def simplify(command, **kwargs):
+        assert Path(command[2]).read_bytes() == original
+        requests.append(float(command[command.index("--ratio") + 1]))
+        Path(command[3]).write_bytes(_lod_grid(sizes[requests[-1]]))
+
+    def render(exe, script, jobs, folder):
+        assert [Path(job["model"]).read_bytes() for job in jobs] == [original, _lod_grid(7), _lod_grid(6), _lod_grid(4)]
+        assert [job["match_previous"] for job in jobs] == [False, True, True, True]
+        for job in jobs:
+            Image.new("RGBA", (256, 256), "red").save(job["out"])
+
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+    monkeypatch.setattr(lod.subprocess, "run", simplify)
+    monkeypatch.setattr(convert, "blender", lambda: "blender")
+    monkeypatch.setattr(convert, "run", render)
+    said, picture = server.asset_lod(str(game), "mesh", ratios=list(sizes), compare=True)
+    assert requests == list(sizes) and "Skipped 0.95, 0.6" in said
+    assert Image.open(io.BytesIO(picture.data)).width == 1024
+    entry = project.load(game)["assets"]["mesh"]
+    assert entry["lod"]["ratios"] == list(sizes)
+    assert project.original_files(entry) == scene.art(game, "mesh")["files"] == [base]
+    assert (game / base).read_bytes() == original and (game / project.CREDITS).read_bytes() == credits
+    paths = json.loads((game / "public/assets/asset-paths.json").read_text())
+    assert paths.pop("mesh") == ["models/mesh.glb"] and len(paths) == 3
+    for i, (level, ratio) in enumerate(zip(project._lods(entry), [0.75, 0.5, 0.25], strict=True), 1):
+        assert paths[f"mesh.lod{i}"] == [f"models/mesh.lod{i}.glb"]
+        assert level["ratio"] == ratio and level["triangles"] == 2 * sizes[ratio] ** 2
+        assert level["bytes"] == (game / level["path"]).stat().st_size
+        assert f"target {ratio}" in said and f"{level['bytes']:,} bytes" in said
+    assert project.audit(game)[1] == []
+    (game / base).unlink()
+    for i in (1, 3):
+        (game / f"public/assets/models/mesh.lod{i}.glb").unlink()
+    back, failed = project.restore(game)
+    assert back == [base] and f"ratios={list(sizes)}" in failed["mesh"]
+    assert "lod1.glb" in failed["mesh"] and "lod3.glb" in failed["mesh"] and "lod2.glb" not in failed["mesh"]
+    project.make_lods(game, "mesh", list(sizes))
+    assert project.audit(game)[1] == []
+    _, removed, *_ = project.place(game, asset, "mesh", replace=True)
+    assert set(removed) == set(entry["files"]) - {base}
+    assert all(not (game / rel).exists() for rel in removed)
+    project.make_lods(game, "mesh", list(sizes))
+    assert set(project.remove(game, "mesh")) == set(entry["files"])
+    assert project.audit(game)[1] == []
+
+
+@pytest.mark.parametrize("ratios", [[], [0.5, 0], [1], [-0.5], [float("nan")], [0.25, 0.5], [0.5, 0.5]])
+def test_lod_levels_validate_before_simplifying(game, lod_model, monkeypatch, ratios):
+    project.place(game, lod_model[0], "mesh")
+    monkeypatch.setattr(lod, "simplify", lambda *args: pytest.fail("invalid request reached the CLI"))
+    with pytest.raises(AssetError, match="ratio"):
+        server.asset_lod(str(game), "mesh", ratios=ratios)
+    with pytest.raises(AssetError, match="either ratio or ratios"):
+        server.asset_lod(str(game), "mesh", ratio=0.5, ratios=ratios)
+
+
+def test_lod_levels_move_with_options_and_final_art(game, lod_model, monkeypatch, tmp_path):
+    project.set_option(game, "retro", {"look": "lowpoly"})
+    project.place(game, lod_model[0], "retro/mesh")
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(int(8 * ratio)), 128, int(128 * ratio**2)))
+    ratios = [0.75, 0.5, 0.25]
+    server.asset_lod(str(game), "mesh", ratios=ratios, option="retro")
+    project.rename_option(game, "retro", "classic")
+    paths = json.loads((game / "public/assets/options/classic/asset-paths.json").read_text())
+    assert set(paths) == {"mesh", "mesh.lod1", "mesh.lod2", "mesh.lod3"}
+    project.pick(game, "classic")
+    web = game / "public/assets/asset-paths.json"
+    assert json.loads(web.read_text()) == paths
+    entry = project.load(game)["assets"]["mesh"]
+    copies = [game / level["path"] for level in project._lods(entry)]
+    assert len(copies) == 3 and all(path.is_file() for path in copies)
+    final = tmp_path / "final.glb"
+    final.write_bytes(_lod_grid())
+    project.finalize(game, "mesh", str(final), "Sam", "owned", "made")
+    assert all(not path.exists() for path in copies)
+    assert json.loads(web.read_text()) == {"mesh": paths["mesh"]}
+    project.make_lods(game, "mesh", ratios)
+    assert all(path.is_file() for path in copies) and project.audit(game)[1] == []
+    project.make_lod(game, "mesh")
+    assert copies[0].is_file() and all(not path.exists() for path in copies[1:])
+    assert set(json.loads(web.read_text())) == {"mesh", "mesh.lod1"}
+    assert "additional_lods" not in project.load(game)["assets"]["mesh"]
+
+
+def test_lod_levels_protect_old_set_on_failure(game, lod_model, monkeypatch):
+    [base], *_ = project.place(game, lod_model[0], "mesh")
+    monkeypatch.setattr(lod, "_command", lambda: ["gltf-transform"])
+    monkeypatch.setattr(lod.subprocess, "run", lambda cmd, **kw: Path(cmd[3]).write_bytes(_lod_grid(int(8 * float(cmd[5])))))
+    levels, *_ = project.make_lods(game, "mesh", [0.75, 0.5])
+    tail = game / levels[1]["path"]
+    meta = Path(str(tail) + ".meta")
+    meta.write_bytes(b"engine metadata")
+
+    def snapshot():
+        return {p: p.read_bytes() for p in game.rglob("*") if p.is_file()}
+
+    previous = snapshot()
+    with monkeypatch.context() as m:
+        m.setattr(lod.subprocess, "run", lambda cmd, **kw: Path(cmd[3]).write_bytes(_lod_grid(4) if cmd[5] == "0.5" else b"corrupt"))
+        with pytest.raises(AssetError, match="Failed at ratio 0.25"):
+            project.make_lods(game, "mesh", [0.5, 0.25])
+        assert snapshot() == previous
+        m.setattr(lod.subprocess, "run", lambda cmd, **kw: Path(cmd[3]).write_bytes(_lod_grid()))
+        with pytest.raises(AssetError, match="did not reduce"):
+            project.make_lods(game, "mesh", [0.5, 0.25])
+        assert snapshot() == previous
+    with monkeypatch.context() as m:
+        m.setattr(project, "_save_manifest", lambda *args: (_ for _ in ()).throw(AssetError("failed save")))
+        for ratios in ([0.25], [0.75, 0.5, 0.25]):
+            with pytest.raises(AssetError, match="failed save"):
+                project.make_lods(game, "mesh", ratios)
+            assert snapshot() == previous
+    foreign = game / base.replace(".glb", ".lod3.glb")
+    foreign.write_bytes(b"mine")
+    with pytest.raises(AssetError, match="already exists"):
+        project.make_lods(game, "mesh", [0.75, 0.5, 0.25])
+    assert foreign.read_bytes() == b"mine"
+    foreign.unlink()
+    assert snapshot() == previous
+    tail.write_bytes(b"edited")
+    with pytest.raises(AssetError, match="changed by hand"):
+        project.make_lod(game, "mesh")
+    assert tail.read_bytes() == b"edited" and meta.is_file()
+
+
 def test_lod_manifest_and_slot_lifecycle(game, lod_model, monkeypatch, tmp_path):
     asset, original = lod_model
     [base], *_ = project.place(game, asset, "mesh")
@@ -3823,7 +3955,8 @@ def test_lod_rejects_bad_inputs_before_running_external_program(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("gltf-transform"), reason="optional glTF Transform CLI is not on PATH")
-def test_asset_lod_mcp_with_real_simplifier(game, lod_model):
+@pytest.mark.parametrize("settings", [{"ratio": 0.5}, {"ratios": [0.75, 0.5, 0.25]}])
+def test_asset_lod_mcp_with_real_simplifier(game, lod_model, settings):
     import asyncio
     import sys
     from mcp import ClientSession, StdioServerParameters
@@ -3834,13 +3967,15 @@ def test_asset_lod_mcp_with_real_simplifier(game, lod_model):
         launch = StdioServerParameters(command=sys.executable, args=[str(root / "server.py")], cwd=root)
         async with stdio_client(launch) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
-            return await session.call_tool("asset_lod", {"project": str(game), "slot": "mesh", "ratio": 0.5})
+            return await session.call_tool("asset_lod", {"project": str(game), "slot": "mesh", **settings})
 
     asset, original = lod_model
     [base], *_ = project.place(game, asset, "mesh")
     result = asyncio.run(call())
     assert not result.is_error, result
-    record = project.load(game)["assets"]["mesh"]["lod"]
+    levels = project._lods(project.load(game)["assets"]["mesh"])
+    assert [level["ratio"] for level in levels] == settings.get("ratios", [0.5])
+    record = levels[0]
     assert 0 < record["triangles"] < record["original_triangles"] == 128
     out = glb.document((game / record["path"]).read_bytes())
     assert out["nodes"][0]["translation"] == [2, 0, 0]

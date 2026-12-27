@@ -74,7 +74,7 @@ def _render_models(todo, behind=False):
     return failed
 
 
-def lod_comparison(original, simplified, before, after):
+def lod_comparison(models, counts):
     """Render the exact GLBs from one simplification with the same camera. Keep no preview files."""
     exe = convert.blender()
     if not exe:
@@ -82,23 +82,29 @@ def lod_comparison(original, simplified, before, after):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
         jobs = []
-        for name, data in (("original", original), ("lod", simplified)):
+        for i, data in enumerate(models):
+            name = f"lod{i}" if i else "original"
             model = folder / f"{name}.glb"
             model.write_bytes(data)
-            jobs.append({"model": str(model), "out": str(model.with_suffix(".png")), "match_previous": name == "lod"})
+            jobs.append({"model": str(model), "out": str(model.with_suffix(".png")), "match_previous": i > 0})
         why = convert.run(exe, "blender_render.py", jobs, tmp)
-        sheet = Image.new("RGB", (CELL * 2, CELL + LABEL), "#24272d")
+        columns = min(COLUMNS, len(jobs))
+        rows = math.ceil(len(jobs) / columns)
+        sheet = Image.new("RGB", (CELL * columns, (CELL + LABEL) * rows), "#24272d")
         draw, font = ImageDraw.Draw(sheet), ImageFont.load_default(15)
-        for i, (job, label, count) in enumerate(zip(jobs, ("Original", "LOD"), (before, after), strict=True)):
+        for i, (job, count) in enumerate(zip(jobs, counts, strict=True)):
+            label = f"LOD {i}" if i else "Original"
+            x, y = i % columns * CELL, i // columns * (CELL + LABEL)
             if not Path(job["out"]).is_file():
                 raise AssetError(f"Blender could not render the {label.lower()} ({why}).")
             with Image.open(job["out"]) as image:
                 tile = image.convert("RGBA")
                 if not tile.getbbox():
                     raise AssetError(f"Blender returned an empty picture for the {label.lower()}.")
-                sheet.paste(tile, (i * CELL, 0), tile)
-            draw.text((i * CELL + 12, CELL + 6), f"{label}   {count:,} triangles", fill="white", font=font)
-        draw.line((CELL, 0, CELL, sheet.height), fill="#606570")
+                sheet.paste(tile, (x, y), tile)
+            draw.text((x + 12, y + CELL + 6), f"{label}   {count:,} triangles", fill="white", font=font)
+            if x:
+                draw.line((x, y, x, y + CELL + LABEL), fill="#606570")
         return _png(sheet)
 
 

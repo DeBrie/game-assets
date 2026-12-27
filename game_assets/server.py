@@ -1224,6 +1224,7 @@ def asset_lod(project: Project, slot: Slot,
               compare: Annotated[bool, _about("Return a side-by-side picture of the original and the LOD at the same scale using Blender.")] = False):
     """Make or regenerate one lower-detail GLB beside a GLB placeholder or final model using the optional glTF Transform CLI.
     Supports static meshes, node animations and skins with up to four weights per vertex. Check clips in motion before switching.
+    Checks that KHR_texture_transform settings and UV set selections survive simplification.
     Writes the derivative and its manifest entry, never the original or its credits. Does not go online.
     The game can load this file for the distant view; this tool does not change game code."""
     models = [] if compare else None

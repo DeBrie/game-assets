@@ -209,6 +209,10 @@ For FBX, place a GLB in a separate slot with `asset_place(format="glb", ...)` an
 and clips before making an LOD. Converting FBX can lose texture links. The game must be able to
 load the new slot's `.lod1.glb` path. The original FBX and its path stay as they are.
 
+`KHR_texture_transform` is fine, whether optional or required. Before saving, the tool checks
+each transformed map's offset, rotation, scale and UV sets against the original. If the simplifier changes
+or drops a transform, it leaves any previous copy in place. Texture atlasing still skips this extension.
+
 The copy shares the original's license record. Replacing, finalizing or removing a slot removes its old copy.
 After finalizing, run `asset_lod` again to simplify the new model. The tool leaves your source file and credits alone.
 If the copy goes missing, run `asset_lod` again after restoring the original.

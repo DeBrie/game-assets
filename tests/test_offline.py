@@ -1204,7 +1204,7 @@ def fake_repo(monkeypatch, tmp_path, license_text):
 def test_source_add_then_place_with_its_frame_data(monkeypatch, tmp_path, game):
     fake_repo(monkeypatch, tmp_path, b"CC0 1.0 Universal")
     pack, counts = sources.add_repo("me/art", look="pixel", tags="knight")
-    assert counts == {"sprite": 1}
+    assert counts == {"sprite": 2}
     found = sources.SOURCES["github"].search("knight", "sprite")
     assert "github/me/art:art/hero.png" in [a.id for a in found]
     files, *_ = project.place(game, "github/me/art:art/hero.png", "hero")
@@ -1465,8 +1465,8 @@ def test_a_replaced_zip_gets_a_new_picture(library):
 
 def test_adding_a_repo_again_can_change_its_kind(monkeypatch, tmp_path):
     fake_repo(monkeypatch, tmp_path, b"CC0 1.0 Universal")
-    assert sources.add_repo("me/art")[1] == {"sprite": 1}
-    assert sources.add_repo("me/art", kind="ui")[1] == {"ui": 1}
+    assert sources.add_repo("me/art")[1] == {"sprite": 2}
+    assert sources.add_repo("me/art", kind="ui")[1] == {"ui": 2}
 
 
 @pytest.fixture
@@ -6524,6 +6524,28 @@ def test_browse_hands_over_models_and_frames(page, library, game, monkeypatch):
     assert "'unsafe-eval'" not in browse.RULE.replace("'wasm-unsafe-eval'", "") and "connect-src" not in browse.ALONE and "'none'" in browse.ALONE
 
 
+def test_browse_gif_pieces_match_what_is_placed(page, library, game):
+    first, second = (Image.new("RGB", (32, 32), color) for color in ("red", "blue"))
+    first.save(out := io.BytesIO(), "GIF", save_all=True, append_images=[second], duration=[40, 170])
+    library("Moves", {"LICENSE": "CC0", "flash.gif": out.getvalue()})
+    sprite = "library:Moves:flash.gif"
+
+    def sheet(cut=""):
+        return page("/sheet?" + urllib.parse.urlencode({"id": sprite, "cut": cut}))[1]
+
+    # On a 16px grid the third piece is in the second frame, not the first frame's lower left.
+    got = sheet("16x16")
+    previewed = Image.open(io.BytesIO(page(f"/picture?name={got['picture']}")[1])).crop(got["pieces"]["3"])
+    status, _ = page("/place", {"id": sprite, "slot": "flash", "cut": got["cut"], "pieces": "3"})
+    assert status == 200
+    placed = Image.open(game / "public/assets/sprites/flash.png")
+    assert previewed.tobytes() == placed.tobytes() == second.convert("RGBA").crop((0, 0, 16, 16)).tobytes()
+    info = sheet()
+    assert info["frame"] == [32, 32] and not info["guess"]
+    assert sheet("auto")["cut"] == "32x32"
+    assert sheet("frames")["pieces"] == {"1": [0, 0, 32, 32], "2": [32, 0, 64, 32]}
+
+
 def test_browse_lets_nobody_else_in(page, game):
     for path in ("/", "/look.js", "/decoder?name=draco_decoder.wasm", "/model?id=x", "/sheet?id=x", "/search?words=torch", "/picture?name=x.png"):
         assert page(path, key="wrong")[0] == 403 and page(path, headers={"Host": "evil.example"})[0] == 403
@@ -7230,6 +7252,84 @@ def test_a_sound_in_measured_words():
     assert preview._heard(tone(700, 0.9)) == ", medium pitch"
 
 
+# Two constant blocks of 2,400 samples at 48 kHz, +4096 then -4096. Both sides of the stereo file are identical.
+@pytest.mark.parametrize("channels, encoded", [
+    (1, "ZkxhQ4AAACIJYAlgAAAAAAAAC7gA8AAAEsAAAAAAAAAAAAAAAAAAAAAA//h6CAAJX+AAEAAOtP/4eggBCV+LAPAA07k="),
+    (2, "ZkxhQ4AAACIJYAlgAAAAAAAAC7gC8AAAEsAAAAAAAAAAAAAAAAAAAAAA//h6GAAJX4cAEAAAEABtp//4ehgBCV/sAPAAAPAAjQw="),
+])
+def test_flac_preview_and_placement_keep_the_original_sound(library, game, channels, encoded):
+    library("a", {"LICENSE": "CC0", "click.FLAC": base64.b64decode(encoded)})
+    source = sources.SOURCES["library"]
+    click, = source.search("click", "audio")
+    image, _, length, why = preview.pictures([(source, click)])[0]
+    assert image and length.startswith("0.1 s") and not why
+    for slot, how in (("hit", ""), ("soft", "even, trim")):
+        (rel,), *_ = project.place(game, click.id, slot, sound=how)
+        assert rel.endswith(".wav")
+        with wave.open(str(game / rel)) as w:
+            assert (w.getnchannels(), w.getframerate(), w.getnframes(), w.getsampwidth()) == (channels, 48000, 4800, 2)
+            if not how:
+                assert w.readframes(4800) == b"\x00\x10" * (2400 * channels) + b"\x00\xf0" * (2400 * channels)
+    (mp3,), *_ = project.place(game, click.id, "small", "mp3")
+    assert mp3.endswith(".mp3")
+    info = smaller.miniaudio.mp3_get_info((game / mp3).read_bytes())
+    assert (info.nchannels, info.sample_rate) == (channels, 48000)
+    (game / mp3).unlink()
+    assert project.restore(game)[0] == [mp3] and project.audit(game)[1] == []
+
+
+def test_flac_does_not_drop_channels_or_place_a_partial_decode(library, game):
+    three = base64.b64decode("ZkxhQ4AAACIJYAlgAAAAAAAAC7gE8AAAEsAAAAAAAAAAAAAAAAAAAAAA//h6KAAJXy4AEAAAEAAAEABt6//4eigBCV9FAPAAAPAAAPAA2m0=")
+    library("a", {"LICENSE": "CC0", "three.flac": three, "short.flac": three[:-10]})
+    (rel,), *_ = project.place(game, "library:a:three.flac", "hit")
+    with wave.open(str(game / rel)) as w:
+        assert w.getnchannels() == 3
+    with pytest.raises(AssetError, match="channels"):
+        project.place(game, "library:a:three.flac", "hit", "mp3", replace=True)
+    with pytest.raises(AssetError, match="read"):
+        project.place(game, "library:a:short.flac", "hit", replace=True)
+    assert project.audit(game)[1] == [] and (game / rel).exists()
+
+
+def test_gif_still_and_animation_with_uneven_delays(library, game):
+    frames = []
+    for x in (0, 4, 8):
+        im = Image.new("RGBA", (12, 12))
+        im.paste("red", (x, 0, x + 4, 4))
+        frames.append(im)
+    frames[0].save(still := io.BytesIO(), "GIF")
+    frames[0].save(moving := io.BytesIO(), "GIF", save_all=True, append_images=frames[1:], duration=[40, 170, 90], disposal=2, loop=2)
+    library("a", {"LICENSE": "CC0", "still.gif": still.getvalue(), "moving.GIF": moving.getvalue()})
+    (rel,), *_ = project.place(game, "library:a:still.gif", "still")
+    assert rel.endswith("/still.png") and Image.open(game / rel).convert("RGBA").tobytes() == frames[0].tobytes()
+    source = sources.SOURCES["library"]
+    asset, = source.search("moving", "sprite")
+    assert "first of 3 frames" in preview.sheet([(source, asset)])[1][0]
+    assert "3 pieces of 12x12px" in preview.cut_up(source, asset, "frames")[1][0]
+    files, *_ = project.place(game, asset.id, "moving")
+    assert {Path(f).name for f in files} == {"sheet.png", "sheet.json"}
+    folder = (game / files[0]).parent
+    sheet, data = Image.open(folder / "sheet.png"), json.loads((folder / "sheet.json").read_bytes())
+    assert data["meta"]["image"] == "sheet.png" and data["meta"]["frameTags"][0]["repeat"] == "3"
+    assert [f["duration"] for f in data["frames"].values()] == [40, 170, 90]
+    for f, original in zip(data["frames"].values(), frames, strict=True):
+        box = f["frame"]
+        x, y = box["x"], box["y"]
+        assert sheet.crop((x, y, x + box["w"], y + box["h"])).tobytes() == original.tobytes()
+    (folder / "sheet.json").unlink()
+    assert project.restore(game)[0] == ["public/assets/sprites/moving/sheet.json"] and project.audit(game)[1] == []
+    (rel,), *_ = project.place(game, asset.id, "last", cut="frames", pieces="3")
+    assert Image.open(game / rel).tobytes() == frames[-1].tobytes()
+
+
+@pytest.mark.parametrize("ext", ["gif", "flac"])
+def test_unreadable_gif_or_flac_leaves_the_game_alone(library, game, ext):
+    library("a", {"LICENSE": "CC0", f"bad.{ext}": b"broken"})
+    with pytest.raises(AssetError, match="read"):
+        project.place(game, f"library:a:bad.{ext}", "bad")
+    assert not project.load(game)["assets"] and not (game / "public").exists()
+
+
 def test_a_long_wav_becomes_an_mp3(library, game):
     library("a", {"LICENSE": "CC0", "song.wav": wav(20), "tree.png": b"1"})
     (rel, *_), *_ = project.place(game, "library:a:song.wav", "music", "mp3")
@@ -7478,7 +7578,9 @@ def test_fonts_by_feel_and_packs_without_files():
     git, oga = sources.SOURCES["github"], sources.SOURCES["opengameart"]
     assert {"CrayonLibre-Regular.ttf", "FirstTimeWriting!.ttf"} <= {a.title for a in git.search("handwriting", "font")}
     assert any(a.title.startswith("ErraticCursive") for a in git.search("script", "font"))
-    assert all(row[3] for row in oga._entries().values()) and "15-vocal-male-strainhurtpainjump-sounds" not in oga._entries()
+    assert all(row[3] for row in oga._entries().values())
+    assert oga._entries()["15-vocal-male-strainhurtpainjump-sounds"][3] == 15
+    assert any(a.id == "opengameart:shattering-boulder" for a in oga.search("shattering boulder", "sprite"))
     assert not any("sword" in a.title.lower() for a in oga.search("medieval", "font")) and oga.search("font", "font")
     assert not [a for a in git.search("medieval", "font") if a.kind != "font"]
     assert oga._pack("medieval-sword").detail == "pack of 3 files" and oga._pack("pixel-font").detail == "pack of 3 files, letters as pictures, no font file"
@@ -8538,7 +8640,7 @@ def test_one_sound_or_font_in_several_formats_is_one():
 
     class Pack:
         def in_pack(self, _):
-            return [some("audio", e) for e in ("wav", "mp3", "ogg")]
+            return [some("audio", e) for e in ("wav", "mp3", "ogg", "flac")]
     whole = replace(some("audio", "wav"), ref={"entry": "x"})
     assert sources.only_one(Pack(), whole)[1].title == "song.ogg"
 

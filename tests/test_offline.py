@@ -4054,6 +4054,28 @@ def test_lod_quality_retry_is_bounded_and_only_saves_a_checked_improvement(game,
     assert (game / base).read_bytes() == original and project.audit(game)[1] == []
 
 
+def test_lod_quality_restore_does_not_insert_a_skipped_level_after_retry(game, lod_model, monkeypatch):
+    project.place(game, lod_model[0], "mesh")
+
+    def simplify(data, ratio):
+        size = {.75: 7, .5: 6, .4: 6, .25: 4}[ratio]
+        return _lod_grid(size), 128, 2 * size ** 2
+
+    def check(data, candidates):
+        return [lod_quality.Check("flagged" if level["ratio"] == .5 else "checked", "") for _, level in candidates]
+
+    monkeypatch.setattr(lod, "simplify", simplify)
+    monkeypatch.setattr(lod_quality, "check", check)
+    levels, skipped, _ = project.make_lods(game, "mesh", [.5, .4, .25], review=lod_quality.Review(True))
+    assert skipped == [.4] and [level["ratio"] for level in levels] == [.75, .25]
+    # At .5 the .4 copy was redundant. With .75 first it would become a new middle level.
+    (game / levels[1]["path"]).unlink()
+    _, failed = project.restore(game)
+    assert "ratios=[0.75, 0.25]" in failed["mesh"]
+    rebuilt, _, _ = project.make_lods(game, "mesh", levels[0]["ratios"])
+    assert [level["triangles"] for level in rebuilt] == [98, 32]
+
+
 def _moving_grid(*, low=False, skinned=True, animated=True):
     """Two bones, byte weights and a bending grid. The small copy keeps every other row and column."""
     doc, data = glb.split(_lod_grid(4 if low else 8))

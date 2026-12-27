@@ -1054,9 +1054,10 @@ def _make_lods(root, slot, setting, *, models=None, pending=None, review=None):
                                     "original_bytes": len(data), "bytes": len(result), "modified": "Mesh simplified"}))
         if review is not None:
             review.apply(data, copies)
-            ratios = sorted({level["ratio"] for _, level in copies} | set(skipped), reverse=True)
+            # After a retry, an earlier duplicate could become a distinct level on restore.
+            ratios = [level["ratio"] for _, level in copies]
         if len(ratios) > 1:
-            copies[0][1]["ratios"] = ratios  # include skipped requests for asset_restore
+            copies[0][1]["ratios"] = ratios  # regeneration targets for asset_restore
         if models is not None:  # render these bytes after the project lock is released
             models.append(data)
             models.extend(result for result, _ in copies)

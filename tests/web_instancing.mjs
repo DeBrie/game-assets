@@ -1,5 +1,6 @@
 // npm install --prefix tools/look --omit=dev --ignore-scripts --no-package-lock
 // node tests/web_instancing.mjs
+import { checkLevel } from "./web_instancing_level.mjs";
 import assert from "node:assert/strict";
 import * as THREE from "../tools/look/node_modules/three/build/three.module.js";
 import { instanceCopies } from "../tools/web/instancing.mjs";
@@ -113,3 +114,18 @@ parent.add = function (child) {
 assert.throws(() => instanceCopies(THREE, parent, [a, b]), /Failed to add/);
 assert.deepEqual(parent.children, [a, b, other]);
 assert.ok(a.visible && b.visible);
+
+// Use the same object bounds as the renderer, without requiring a GPU in CI.
+await checkLevel((scene, camera) => {
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    let calls = 0, triangles = 0;
+    scene.traverseVisible(object => {
+        if (!object.isMesh || !frustum.intersectsObject(object)) return;
+        calls++;
+        triangles += object.geometry.attributes.position.count / 3 * (object.isInstancedMesh ? object.count : 1);
+    });
+    return { calls, triangles };
+});

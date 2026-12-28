@@ -1,4 +1,5 @@
 """Smaller files for a game that has to load over the web: pictures no longer than so many pixels, as jpg or webp, also the pictures inside a .glb, and sounds as mp3."""
+import base64
 import io
 import math
 import operator
@@ -232,6 +233,42 @@ def _model(data, longest, name, form=""):
         if small is not old:
             new[n] = (small, "image/jpeg" if small[:2] == b"\xff\xd8" else image["mimeType"])
     return glb.rebuilt(doc, blob, new) if new else data
+
+
+def without_webp(data):
+    """A .glb with its WebP pictures as PNG, for engines that don't read EXT_texture_webp in a model: Unity's importer leaves them out. The same bytes when it has none,
+    or when it can't be written again: packed data (EXT_meshopt_compression), EXT_structural_metadata, or a picture that is a file of its own."""
+    name, new = "EXT_texture_webp", {}
+    if name.encode() not in data:
+        return data
+    doc, blob = glb.split(data)
+    if any("extensions" in v for v in doc.get("bufferViews", [])) or len(doc.get("buffers", [])) > 1 or "EXT_structural_metadata" in doc.get("extensionsUsed", []):
+        return data
+    for n in {t["extensions"][name]["source"] for t in doc.get("textures", []) if name in t.get("extensions", {})}:
+        image = doc["images"][n]
+        if "bufferView" in image:
+            view = doc["bufferViews"][image["bufferView"]]
+            start = view.get("byteOffset", 0)
+            old = blob[start:start + view["byteLength"]]
+        elif image.get("uri", "").startswith("data:"):
+            old = base64.b64decode(image["uri"].partition(",")[2])
+        else:
+            return data
+        with Image.open(io.BytesIO(old)) as im:
+            im.save(out := io.BytesIO(), "PNG")
+        if "bufferView" in image:
+            new[n] = (out.getvalue(), "image/png")
+        else:
+            image |= {"uri": "data:image/png;base64," + base64.b64encode(out.getvalue()).decode(), "mimeType": "image/png"}
+    for texture in doc.get("textures", []):
+        if own := texture.get("extensions", {}).pop(name, None):
+            texture["source"] = own["source"]
+            if not texture["extensions"]:
+                del texture["extensions"]
+    for listed in ("extensionsUsed", "extensionsRequired"):
+        if left := [e for e in doc.pop(listed, []) if e != name]:
+            doc[listed] = left
+    return glb.rebuilt(doc, blob, new)
 
 
 def _full(data):

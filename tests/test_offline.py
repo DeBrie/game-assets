@@ -1613,6 +1613,112 @@ def test_final_art_keeps_the_credit_it_owes(library, game, monkeypatch):
     assert not shown()
 
 
+def test_a_wrong_credit_is_put_right_without_the_art(library, game, monkeypatch, tmp_path):
+    credit_art(library, monkeypatch, "Sam Le")
+    server.project_style(str(game), credit=True)
+    paths = [project.place(game, f"library:a:{SHEET}", slot)[0][0] for slot in ("oak", "elm")]
+    data = json.loads((game / project.MANIFEST).read_text())
+    data["made_from"] = {"public/icon.png": "oak", "public/by-hand.png": {"slot": "elm"}}
+    (game / project.MANIFEST).write_text(json.dumps(data))
+    page, art = "https://example.org/oak", [(game / p).read_bytes() for p in paths]
+    out = server.asset_finalize(str(game), "oak", author="Sam Lee")
+    data, shown = project.load(game), (game / project.CREDITS).read_text()
+    assert "corrected in elm, oak" in out and "Its source says Sam Le." in out and "Sam Le (" not in shown
+    assert project.credits(data) == [licenses.credit_line("Oak", "Sam Lee", page, "CC-BY-4.0")] and data["made_from"]["public/icon.png"]["author"] == "Sam Lee"
+    assert {a["status"] for a in data["assets"].values()} == {"placeholder"} and [(game / p).read_bytes() for p in paths] == art
+    # the correction is still there after its file was fetched again
+    (game / paths[0]).unlink()
+    assert "1 files are back" in server.asset_restore(str(game)) and project.load(game) == data
+    # what the source states is not up for a correction, and nothing is changed by trying
+    for wrong in ({"license": "CC0-1.0"}, {"source": "https://example.org"}, {"title": "Tree"}, {"author": "Bo", "license": "CC0-1.0"}, {"author": "unknown"}, {}, {"author": "Sam Lee"},
+                  {"author": "Bo", "feet": True}, {"author": "Bo", "lod": "auto"}):
+        with pytest.raises(AssetError):
+            server.asset_finalize(str(game), "oak", **wrong)
+    assert project.load(game) == data
+    # a changed copy of it that is final keeps the license that was read
+    (new := tmp_path / "new.png").write_bytes(b"lighter")
+    server.asset_finalize(str(game), "oak", str(new), "Sam Lee", "CC-BY-4.0", page, "Oak")
+    with pytest.raises(AssetError, match="license of slot oak can't be corrected"):
+        server.asset_finalize(str(game), "oak", license="owned by the studio")
+    server.asset_finalize(str(game), "oak", author="Sam Le", title="Old oak")  # it was right after all
+    entry = project.load(game)["assets"]["oak"]
+    assert (entry["title"], entry["status"]) == ("Old oak", "final") and entry["credit"] == licenses.credit_line("Oak", "Sam Le", page, "CC-BY-4.0") + " (changed for this game)"
+
+
+def test_the_credit_of_final_art_is_what_the_user_says_last(library, game, tmp_path):
+    library("a", {"License.txt": b"Creative Commons Zero, CC0", SHEET: b"one"})
+    project.place(game, f"library:a:{SHEET}", "oak")
+    (new := tmp_path / "new.png").write_bytes(b"final")
+    with pytest.raises(AssetError, match="all required"):
+        server.asset_finalize(str(game), "oak", str(new), "Ann")
+    server.asset_finalize(str(game), "oak", str(new), "An", "owned by the studio", "drawn by hand", "Oak")
+    assert "must show" not in server.asset_finalize(str(game), "oak", author="Ann")
+    assert "No credit line was written" in server.asset_finalize(str(game), "oak", license="CC-BY")
+    said = server.asset_finalize(str(game), "oak", license="CC-BY-4.0", source="https://example.org/ann")
+    line = licenses.credit_line("Oak", "Ann", "https://example.org/ann", "CC-BY-4.0")
+    assert line in said and project.credits(project.load(game)) == [line]
+    server.asset_finalize(str(game), "oak", license="owned by the studio")
+    assert not project.credits(project.load(game)) and server.asset_audit(str(game), short=True)
+
+
+def test_a_correction_reaches_all_art_of_that_maker(library, game, monkeypatch, tmp_path):
+    credit_art(library, monkeypatch, "Sam Le")
+    server.project_style(str(game), credit=True)
+    page, new, slots = "https://example.org/oak", tmp_path / "new.png", lambda: project.load(game)["assets"]
+    new.write_bytes(b"lighter")
+    lines = lambda: project.credits(project.load(game))
+    for slot in ("oak", "elm"):
+        project.place(game, f"library:a:{SHEET}", slot)
+    server.asset_finalize(str(game), "oak", author="Sam Lee")
+    project.place(game, f"library:a:{SHEET}", "fir")  # with the name its source states again
+    assert len(lines()) == 2
+    server.asset_finalize(str(game), "oak", author="Sam Leigh")
+    assert {a["author"] for a in slots().values()} == {"Sam Leigh"} and len(lines()) == 1
+    # a changed copy by someone else: the line keeps naming the first maker
+    server.asset_finalize(str(game), "elm", str(new), "An", "CC-BY-4.0", f"made smaller from {page}")
+    said = server.asset_finalize(str(game), "elm", author="Ann")
+    assert "The line names Sam Leigh" in said and slots()["elm"]["author"] == "Ann" and "Sam Leigh" in slots()["elm"]["credit"] and slots()["oak"]["author"] == "Sam Leigh"
+    server.asset_finalize(str(game), "fir", author="Sam Lee")  # and it follows when that name is corrected
+    assert slots()["elm"]["author"] == "Ann" and "by Sam Lee (" in slots()["elm"]["credit"]
+    # whatever the name looks like
+    for name in ("Sam (A), B (https://sam.example)", "Sam Lee"):
+        server.asset_finalize(str(game), "fir", author=name)
+        assert slots()["elm"]["credited"] == name and f"by {name} (" in slots()["elm"]["credit"] and slots()["elm"]["author"] == "Ann"
+    # the final copy was given the right name while the line still has the wrong one: saying it again corrects the line
+    server.asset_finalize(str(game), "fir", author="Sam Le")
+    server.asset_finalize(str(game), "oak", str(new), "Sam Lee", "CC-BY-4.0", page)
+    assert "by Sam Le (" in slots()["oak"]["credit"]
+    server.asset_finalize(str(game), "oak", author="Sam Lee")
+    assert all("by Sam Lee (" in a["credit"] for a in slots().values()) and slots()["fir"]["author"] == "Sam Lee" and slots()["elm"]["author"] == "Ann"
+
+
+@pytest.mark.parametrize("maker, page", [("Sam Le", "https://example.org/oak"), ("Sam Le", "made smaller from https://example.org/oak"), ("Sam (Sammy) Le", "https://example.org/oak_(tree)"),
+                                         ("Sam Le", "drawn by hand"), ("Sam (Sammy) Le", "made from https://example.org/oak, smaller"), ("Sam (A), B", "https://example.org/oak")])
+def test_the_maker_in_a_line_is_known_however_the_page_is_written(maker, page):
+    entry = {"author": "Bo", "source": page, "credit": licenses.credit_line("Oak", maker, page, "CC-BY-4.0") + " (changed for this game)"}
+    assert project._credited(entry) == maker
+    fixed = project._renamed(entry, {maker}, page, "Sam Lee")
+    assert fixed["author"] == "Bo" and fixed["credit"] == entry["credit"].replace(maker, "Sam Lee")
+
+
+def test_corrections_of_final_art_look_at_the_new_license(library, game, tmp_path):
+    library("a", {"License.txt": b"Creative Commons Zero, CC0", SHEET: b"one"})
+    (new := tmp_path / "new.png").write_bytes(b"final")
+    for slot in ("oak", "elm"):
+        project.place(game, f"library:a:{SHEET}", slot)
+        server.asset_finalize(str(game), slot, str(new), "unknown", "owned by the studio", "https://example.org/ann", slot)
+    before = project.load(game)
+    with pytest.raises(AssetError, match="needs the name of its maker"):
+        server.asset_finalize(str(game), "oak", license="CC-BY-4.0")
+    assert project.load(game) == before
+    assert "elm, oak" in server.asset_finalize(str(game), "oak", author="An", license="CC-BY-4.0")
+    server.asset_finalize(str(game), "elm", license="CC-BY-4.0")
+    server.asset_finalize(str(game), "elm", author="Ann")  # both slots, and both lines
+    assert [line.count("by Ann (") for line in project.credits(project.load(game))] == [1, 1]
+    server.asset_finalize(str(game), "oak", author="unknown", license="owned by the studio")
+    assert "credit" not in project.load(game)["assets"]["oak"] and "by Ann (" in project.load(game)["assets"]["elm"]["credit"]  # no name is nobody else's
+
+
 @pytest.mark.parametrize("text, same", [
     ("https://example.org/oak", True), ("made from https://example.org/oak/, smaller", True), ("`https://example.org/oak`", True), ("[Oak](https://example.org/oak).", True),
     ("http://www.example.org/oak", True), ("*https://example.org/oak*", True), ("https://example.org/oak#files", True), ("https://example.org/oak: made smaller", True),
@@ -7294,8 +7400,8 @@ def test_english_is_never_read_as_another_language():
 def editor(game, tmp_path, monkeypatch):
     """Stands in for the panel in Unity or Godot: answers each question with what a test puts in says."""
     monkeypatch.setattr(scene, "EDITORS", tmp_path / "editors")
-    monkeypatch.setattr(scene, "TAKEN", 0.4)
-    monkeypatch.setattr(scene, "DONE", 0.4)
+    monkeypatch.setattr(scene, "TAKEN", 20)  # a busy computer can be slow to answer: only a test about silence makes these short
+    monkeypatch.setattr(scene, "DONE", 20)
     box, stop = tmp_path / "editors" / "godot-1", threading.Event()
     panel = types.SimpleNamespace(box=box, asked=[], says=lambda question: {"says": "Done:", "things": []}, takes=True)
     net.write_atomic(box / "open.json", json.dumps({"project": str(game), "editor": "godot"}).encode())
@@ -7429,19 +7535,21 @@ def test_the_agent_puts_placed_art_in_the_scene(library, game, editor):
     assert len(editor.asked) == before  # the editor never hears of any of these
 
 
-def test_an_editor_that_is_closed_silent_or_says_no(game, editor, tmp_path):
+def test_an_editor_that_is_closed_silent_or_says_no(game, editor, tmp_path, monkeypatch):
     editor.says = lambda question: {"error": "Floor is the user's to change."}
     with pytest.raises(AssetError, match="the user's to change"):
         server.scene_change(str(game), "Floor", remove=True)
     editor.says = lambda question: None
-    with pytest.raises(AssetError, match="didn't say how it went"):
+    with monkeypatch.context() as short, pytest.raises(AssetError, match="didn't say how it went"):
+        short.setattr(scene, "DONE", 0.4)
         server.scene_look(str(game))
     editor.says = lambda question: shutil.rmtree(editor.box)
     with pytest.raises(AssetError, match="switched this off"):
         server.scene_look(str(game))
     net.write_atomic(editor.box / "open.json", json.dumps({"project": str(game), "editor": "godot"}).encode())
     editor.takes = False
-    with pytest.raises(AssetError, match="nothing was changed"):
+    with monkeypatch.context() as short, pytest.raises(AssetError, match="nothing was changed"):
+        short.setattr(scene, "TAKEN", 0.4)
         server.scene_look(str(game))
     assert not list(editor.box.glob("*.ask"))  # taken back, so it does not happen later
     old = time.time() - 600

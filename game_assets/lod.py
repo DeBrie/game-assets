@@ -161,6 +161,7 @@ _SWITCH = {
     "web": f"With three.js, copy tools/web/lod.mjs from our repo: it switches by itself and keeps the character's animation. How: {_DOCS}web-lod.md",
     "godot": f"Select the model in the scene and press Set up LODs for selection in the Game Assets dock. How: {_DOCS}godot-lod.md",
     "unity": f"Select the model in the scene, then Tools > Game Assets > Configure or refresh LODs. It needs our Unity package. How: {_DOCS}unity-lods.md",
+    "unreal": f"Add our second plugin, GameAssetsLOD, from the repo (it has to be built with C++), select the model in the level and run this in the Python console: import game_assets_lod as lod; print(lod.configure()). A still model that came in with Nanite needs no copies. To use them anyway: lod.configure(disable_nanite_on_copy=True). How: {_DOCS}unreal-lod.md",
 }
 
 

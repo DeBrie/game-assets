@@ -513,12 +513,12 @@ def test_characters_that_have_the_moves_come_first(library, monkeypatch):
                     "c/knight_three.glb": rigged(bones, [("Walk", 1), ("SwordSlash", 1), ("Death_A", 1)]), "d/knight_four.glb": b"broken"})
     said, found, _ = server._search("knight", kind="model", source="library", moves="walk, attack, die")
     assert [a.title for a in found[:2]] == ["knight_three", "knight_two"] and len(found) == 4
-    assert "1 of the first 4 characters have all of them, 1 have some, 1 don't say" in said
+    assert "1 of 4 characters have all of them, 1 have some, 1 don't say" in said
     short = server.asset_search("knight", kind="model", source="library", moves="walk, attack, die", brief=True)
     assert "knight_three | model | HAS walk, attack, die\n" in short and "knight_two | model | HAS walk, die\n" in short  # which ones, in the short list too
     assert "HAS walk, attack, die" in said and "HAS walk, die" in said and "HAS none of the moves" in said and "asset_place(moves=...)" not in said
     assert "Moves (" not in server._search("knight", kind="model", source="library")[0]
-    assert "0 of the first 4 characters have all of them" in (said := server._search("knight", kind="model", source="library", moves="swim")[0]) and "asset_place(moves=...)" in said
+    assert "0 of 4 characters have all of them" in (said := server._search("knight", kind="model", source="library", moves="swim")[0]) and "asset_place(moves=...)" in said
 
 
 def test_the_files_beside_a_sprite_say_its_moves(library):
@@ -2513,7 +2513,7 @@ def test_a_measured_character_with_moves_is_an_animation_too():
     assert knight.id not in server.asset_search("knight captain", source="gobkit", without="animation")
     assert not sources.is_kind(labels.apply(knight, {knight.id: {"kind": "model"}}), "animation")
     ranked, said = server._by_moves([sources.SOURCES["scandihome"].search("", "model")[0], knight], ["attack", "die"])
-    assert ranked[0].id == knight.id and "HAS attack, die" in ranked[0].detail and "1 of the first 2 characters have all of them" in said
+    assert ranked[0].id == knight.id and "HAS attack, die" in ranked[0].detail and "1 of 2 characters have all of them" in said
     assert not any(sources.is_kind(a, "animation") for a in sources.SOURCES["scandihome"].search("", "model"))
 
 
@@ -4749,6 +4749,34 @@ def test_catalog_text_that_reads_like_orders_is_left_out(monkeypatch):
     assert not any(sources.reads_like_orders(e[0], e[5], e[7]) for e in bundled)  # make_catalog.py left any such entry out
 
 
+def test_english_words_are_not_read_as_foreign():
+    for word in ("frisbee", "ember", "chariot", "terriers", "shuttle"):
+        assert languages.read(word, sources.is_english) == (word, [], [])
+    assert languages.read("Schwert, casa", sources.is_english)[1] == [("Schwert", "sword"), ("casa", "house")]
+    assert ("frisbee", "flying-disc", "flying-disc") in sources.other_words("frisbee", [], 3)
+
+
+def test_a_move_is_found_however_its_clip_spells_it():
+    assert sources.with_moves(["Flying_Idle", "Fast_Flying"], ["fly", "idle", "walk"]) == ["fly", "idle"]
+    assert sources.with_moves(["flamingo_flyA"], ["fly"]) == ["fly"]
+
+
+def test_a_search_for_moves_also_takes_the_clips_it_knows_further_down(monkeypatch):
+    def model(n, **ref):
+        return sources.Asset(f"polypizza:{n}", "polypizza", f"Dragon {n}", "model", "someone", "", ref=ref)
+    found = [model(n) for n in range(14)] + [model(14, clips=["Flying"]), model(15)]
+    monkeypatch.setattr(sources, "moves_of", lambda a, end: a.ref.get("clips"))
+    best, said = server._by_moves(found, ["fly"])
+    assert not sources.knows_moves(model(16, clips=None))  # its source says nothing about moves, which is not the same as none
+    assert best[0].id == "polypizza:14" and "1 of 13 characters have all of them" in said and "3 further down were not looked at" in said
+
+
+def test_a_short_list_says_how_heavy_big_and_long():
+    tree = sources.Asset("polypizza:1", "polypizza", "Tree", "model", "someone", "", triangles=12500, metres=(1, 2.5, 1))
+    song = sources.Asset("openassets:a/jingle", "openassets", "Jingle", "audio", "someone", "", detail="61.5 s, loops, 120 bpm")
+    assert server._short([tree, song], {}) == ["polypizza:1 | Tree | model | 12,500 triangles | 2.5 m", "openassets:a/jingle | audio | 61.5 s"]
+
+
 def test_asset_remove_takes_out_a_placeholder_and_keeps_final_art(library, game, tmp_path):
     library("hud", {"LICENSE": "CC0", "ui/heart.png": b"heart", "ui/coin.png": b"coin", "ui/gem.png": b"gem"})
     for name in ("heart", "coin", "gem"):
@@ -4767,6 +4795,17 @@ def test_asset_remove_takes_out_a_placeholder_and_keeps_final_art(library, game,
         project.remove(game, "gem")
     with pytest.raises(AssetError, match="No slot called nope"):
         project.remove(game, "nope")
+
+
+def test_several_placeholders_go_in_one_call_or_none(library, game):
+    library("hud", {"LICENSE": "CC0", "ui/heart.png": b"heart", "ui/coin.png": b"coin", "ui/gem.png": b"gem"})
+    for name in ("heart", "coin", "gem"):
+        project.place(game, f"library:hud:ui/{name}.png", name)
+    with pytest.raises(AssetError, match="No slot called nope.*Nothing was removed"):
+        server.asset_remove(str(game), "heart, nope")
+    assert (game / "public/assets/ui/heart.png").exists()
+    assert "Removed slots heart, coin." in server.asset_remove(str(game), "heart, coin, heart")
+    assert list(project.load(game)["assets"]) == ["gem"] and not (game / "public/assets/ui/coin.png").exists()
 
 
 def test_missing_placeholders_are_fetched_again(library, game, tmp_path):
@@ -6492,6 +6531,38 @@ def test_results_say_what_their_source_knows():
     assert vase.detail == "1700, porcelain" and vase.about == "With dragon handles"
 
 
+def test_museums_say_how_big_the_real_thing_is():
+    for text, size in (("Overall: 103.5 cm (40 3/4 in.); Quillions: 19.1 cm (7 1/2 in.)", "Overall: 103.5 cm"), ("H. 58 5/8 in. (148.8 cm); W. 18 3/4 in. (47.6 cm)", "H 148.8 cm"),
+                       ("9 3/4 x 13 in. (24.8 x 33 cm)", "24.8 x 33 cm"), ("H. 3 in. × W. 4 in. × D. 5 in. (7.6 × 10.2 × 12.7 cm)", "7.6 × 10.2 × 12.7 cm"), ("Dimensions unavailable", ""), (None, "")):
+        assert sources._measured(text) == size
+    row = {"objectID": 1, "title": "Sword", "objectName": "Sword", "objectURL": "https://x", "isPublicDomain": True, "primaryImage": "https://x/a.jpg", "dimensions": "L. 4 in. (10 cm)"}
+    assert sources.SOURCES["themet"]._asset(row).detail == "Sword, L 10 cm"
+
+
+def test_packs_are_found_by_what_the_repo_says_about_a_file():
+    github = sources.SOURCES["github"]
+    [coin] = [a for a in github.search("bright metallic chime", "audio") if a.id.endswith("game_coin.wav")]
+    assert coin.about.startswith("Bright metallic chime") and coin.score < 1  # only its sentence says so
+    assert 'its maker wrote: "Bright metallic chime' in server._line(coin)
+    assert all(f'its maker wrote: "{a.about[:40]}' in a.detail for a in sources.SOURCES["texturecan"].search("wood", "") if a.about)
+    assert github.search("thatched cottage", "")[0].id and max(github.search("thatched cottage", ""), key=lambda a: a.score).title.startswith("01-00-thatched-cottage")
+    for p in github._bundled:
+        for told in ("words", "about"):
+            assert set(p.get(told, {})) <= set(github.index(p)) and not any(sources.reads_like_orders(said) for said in p.get(told, {}).values()), p["id"]
+    robot = sources.SOURCES["quaternius3d"].get("animatedrobot__Robot")
+    assert robot.detail.startswith("animated: Dance, ") and robot.detail.endswith(", rigged")
+
+
+def test_what_a_repo_says_is_kept_only_for_the_files_a_pack_shows(monkeypatch):
+    from scripts import make_hf_3d, make_packs
+    said = {"a/x.png": "a red barrel", "a/y.png": "", "b/z.png": "a tree"}
+    assert make_packs.told({"only": "^a/", "about": lambda repo, ref: said}, "ann/art", "c1") == {"about": {"a/x.png": "a red barrel"}}
+    monkeypatch.setattr(make_packs, "whole_tree", lambda repo, ref: {"packs/openkit-x-icons/MANIFEST.json": "1", "packs/other/MANIFEST.json": "2"})
+    monkeypatch.setattr(make_packs, "at_commit", lambda repo, ref, path: '{"items": [{"png": "icons/a.png", "function": "a shell"}, {"id": "no picture"}]}\n}')
+    assert make_packs.openkit_about("r", "c") == {"openkit-x-icons/icons/a.png": "a shell"}
+    assert make_hf_3d.moves(["Alien_Idle", "Alien_Walk", "Rig|Alien_Walk"]) == "animated: Idle, Walk" and make_hf_3d.moves(["Fire"]) == "animated: Fire" and make_hf_3d.moves([]) == "animated"
+
+
 def test_fsd50k_keeps_what_tells_about_the_sound():
     from scripts import make_fsd50k
     text = 'A heavy door slides open.<br>Thanks for listening &amp; enjoy! See <a href="http://x.example">my site</a>. Recorded with a Zoom H4n. A heavy door slides open.\nWrite to me@x.example'
@@ -6543,7 +6614,7 @@ def test_lazytextures_and_texturecan(monkeypatch, game):
     pages = {"PublicAPI": b"All assets are published under the CC0 1.0 Universal license.", "terms": b"All the PBR textures, graphics and photos are under the Creative Commons CC0 1.0 Universe License.",
              "details": b'href="/downloads/wood_0001/wood_0001_1k_xY1.zip"', ".zip": zipped.getvalue()}
     monkeypatch.setattr(net, "get", lambda url, max_age=None: next((v for k, v in pages.items() if k in url), out.getvalue()))
-    monkeypatch.setattr(sources.TextureCan, "_index", staticmethod(lambda: {"7": ["Oak Planks", "wood_0001", "brown floor"]}))
+    monkeypatch.setattr(sources.TextureCan, "_index", staticmethod(lambda: {"7": ["Oak Planks", "wood_0001", "brown floor", "Old planks"]}))
     project.set_style(game, {"engine": "web"})
     lazy, can = sources.SOURCES["lazytextures"], sources.SOURCES["texturecan"]
     assert [a.id for a in lazy.search("wood", "texture")] == ["lazytextures:materials/Oak01"] and [a.id for a in can.search("oak", "")] == ["texturecan:7"]
@@ -6687,7 +6758,7 @@ def test_related_words_count_only_what_the_filters_leave_and_report_failures(mon
 
 def test_related_words_are_words_the_search_looks_up():
     for word, near in sources._related().items():
-        assert sources.tokens(word) == [word] and all(sources.tokens(n) == [n] and n != word for n in near.split()), word
+        assert sources.tokens(word) == [word] and all(sources.tokens(n) == n.split("-") and n != word for n in near.split()), word
 
 
 def test_a_surface_in_unity_gets_a_material_its_ids_and_its_smoothness(game):
@@ -8049,6 +8120,9 @@ def test_the_audit_says_once_what_holds_for_many(library, game):
         server.asset_place(str(game), f"library:a:t/{n}.png", n, why="one kit" if n != "door" else "")
     said = server.asset_audit(str(game))
     assert said.count("one kit") == 1 and "placeholder: 3" in said and re.search(r"2 slots by .*one kit:\n    ground \(.*\), wall \(", said) and re.search(r"\n  door: ", said)
+    assert "size: 0.0 MB in all" in said and "every slot is named" not in said
+    (game / "main.js").write_text("load('ground', 'wall', 'door')", encoding="utf-8")
+    assert "every slot is named in the game's code" in server.asset_audit(str(game), short=True)
 
 
 def test_fonts_by_feel_and_packs_without_files():
@@ -9523,12 +9597,14 @@ def test_openassets_reads_a_file_per_pack_and_shows_moving_things_once(monkeypat
     frames = [row(f"burst-{n}", group="burst", groupName="Big burst", part=f"frame {n}", order=n, width=64, height=64) for n in (2, 1, 3)]
     packs = {"fire": ("sprite", [*frames, row("alone", group="alone", part="frame 1", order=1), row("walk-1", group="hero", part="walk 1", order=1), row("walk-2", group="hero", part="walk 2", order=2)]),
              "toys": ("model", [row("fox", "glb", pack="toys", style="low-poly"), row("bear", "glb", pack="toys", preview="https://openassets.antgames.ai/previews/toys/bear.webp")])}
-    monkeypatch.setattr(net, "get", lambda url, *a: _openassets_list(packs) if url == sources.OpenAssets.LIST else pytest.fail(url))
+    monkeypatch.setattr(net, "get", lambda url, *a: _openassets_list(packs) if url == sources.OpenAssets.LIST else b"<html>" if url == sources.OpenAssets.THERE else pytest.fail(url))
     source = sources.OpenAssets()
     found = {a.id.partition("/")[2]: a for a in source.all().values()}
     assert set(found) == {"burst-1", "alone", "walk-1", "walk-2", "fox", "bear"}
     assert found["burst-1"].title == "Big burst" and found["burst-1"].detail == "64x64px, frame 1 of 3, a file each: the last is openassets:fire/burst-3"
     assert source.get("fire/burst-2").ref["url"] == "https://openvfx.ai/assets/files/fire/burst-2.png"  # placed by an older version, or asked for by its own id
+    monkeypatch.setattr(net, "get", lambda url, *a: _openassets_list(packs) if url == source.LIST else json.dumps({"collections": [{"id": "toys"}, {"id": "newer"}]}).encode())
+    assert {a.id for a in sources.OpenAssets().all().values()} == {"openassets:toys/fox", "openassets:toys/bear"}  # their site has no files of the other pack
     assert found["fox"].page == "https://openvfx.ai/assets/toys/#fox" and found["fox"].ref["thumb"] == "" and found["bear"].ref["thumb"].endswith("bear.webp")
     for wrong, why in ((_openassets_list(packs, folder="lists"), "isn't where it was"), (_openassets_list(packs, ("CC0 1.0 Universal", "CC BY 4.0")), "more than one license"), (b"<html>", "can't be read"), (_openassets_list(packs)[:300], "can't be read")):
         monkeypatch.setattr(net, "get", lambda *a, wrong=wrong: wrong)
@@ -9548,7 +9624,7 @@ def test_openassets_surfaces_looks_and_what_ai_made(monkeypatch):
     orm = io.BytesIO()
     Image.new("RGB", (2, 2), (255, 90, 200)).save(orm, "PNG")
     rows[3]["sha256"] = hashlib.sha256(orm.getvalue()).hexdigest()
-    monkeypatch.setattr(net, "get", lambda url, *a: _openassets_list({"pack": ("texture", rows)}) if url == sources.OpenAssets.LIST else orm.getvalue() if "-orm" in url else url.rpartition("/")[2].removesuffix(".png").encode())
+    monkeypatch.setattr(net, "get", lambda url, *a: _openassets_list({"pack": ("texture", rows)}) if url == sources.OpenAssets.LIST else b"{}" if url == sources.OpenAssets.THERE else orm.getvalue() if "-orm" in url else url.rpartition("/")[2].removesuffix(".png").encode())
     source = sources.OpenAssets()
     found = {a.title: a for a in source.all().values()}
     assert set(found) == {"Marble carrara", "knight", "noise", "fox"}

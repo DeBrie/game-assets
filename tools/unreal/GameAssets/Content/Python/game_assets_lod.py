@@ -43,7 +43,11 @@ def thresholds(count, coverage, distances_cm, hysteresis):
     return list(values)
 
 
-def build(unreal, source, paths, files, editor, source_hash):
+def nanite_enabled(mesh):
+    return mesh.get_editor_property("nanite_settings").get_editor_property("enabled")
+
+
+def build(unreal, source, paths, files, editor, source_hash, *, disable_nanite):
     """Finish and save a separate mesh before touching the level. Copies can be shared by actors."""
     library = unreal.EditorAssetLibrary
     # Interchange names unnamed material slots after the file. Match LOD 0 and
@@ -55,12 +59,20 @@ def build(unreal, source, paths, files, editor, source_hash):
         existing = library.load_asset(package)
         if (isinstance(existing, type(source)) and library.get_metadata_tag(existing, "GameAssetsLevels") == signature
                 and editor.get_lod_count(existing) == len(paths)):
+            if nanite_enabled(existing):
+                raise ValueError(f"Nanite is enabled on the shared mesh {package}. Kept its settings.")
             return existing
         raise ValueError(f"{package} is occupied. No files replaced.")
     mesh = library.duplicate_loaded_asset(source, package)
     if not mesh:
         raise ValueError("Unreal could not duplicate the original mesh.")
     try:
+        if disable_nanite:
+            settings = editor.get_nanite_settings(mesh)
+            settings.set_editor_property("enabled", False)
+            editor.set_nanite_settings(mesh, settings, apply_changes=True)
+            if nanite_enabled(mesh):
+                raise ValueError("Could not disable Nanite on the generated mesh.")
         with TemporaryDirectory(prefix="game-assets-lod-") as folder:
             target = Path(folder) / filename  # import_level finishes before we write the next level
             for index, file in enumerate(paths[1:], 1):
@@ -72,6 +84,8 @@ def build(unreal, source, paths, files, editor, source_hash):
                 if (not unreal.GameAssetsLODComponent.import_level(mesh, index, str(target))
                         or editor.get_lod_count(mesh) != index + 1):
                     raise ValueError(f"Unreal could not import {file.name}. See the Output Log.")
+        if nanite_enabled(mesh):
+            raise ValueError("Unreal enabled Nanite while importing the generated levels.")
         library.set_metadata_tag(mesh, "GameAssetsLevels", signature)
         library.set_metadata_tag(mesh, "GameAssetsSource", source_hash)
         if not library.save_loaded_asset(mesh, only_if_is_dirty=False):
@@ -124,8 +138,8 @@ def remove():
     return inspect()
 
 
-def configure(*, coverage=None, distances_cm=None, hysteresis=0.1):
-    """Apply or update the selected actor, using levels already made by asset_lod."""
+def configure(*, coverage=None, distances_cm=None, hysteresis=0.1, disable_nanite_on_copy=False):
+    """Apply asset_lod levels. For static props, disable_nanite_on_copy affects only the new mesh."""
     import unreal
     import game_assets_agent as agent
 
@@ -149,8 +163,10 @@ def configure(*, coverage=None, distances_cm=None, hysteresis=0.1):
             or known.get("from") != hashlib.sha256(entry["files"][paths[0]].encode()).hexdigest()):
         raise ValueError("The placed model has changed. Add it again before configuring LODs.")
     agent.untouched(folder, known["files"])
-    if source.get_editor_property("nanite_settings").get_editor_property("enabled"):
-        raise ValueError("Nanite is enabled and already manages detail for this mesh. No separate LODs are needed.")
+    nanite = nanite_enabled(source)
+    if nanite and not (still and disable_nanite_on_copy is True):
+        hint = " To use generated levels on a copy, run lod.configure(disable_nanite_on_copy=True)." if still else ""
+        raise ValueError("Nanite is enabled and already manages detail for this mesh." + hint)
     editor = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem if still else unreal.SkeletalMeshEditorSubsystem)
     automatic = str(source.get_editor_property("lod_group")) not in ("None", "") if still else source.get_editor_property("lod_settings")
     if automatic or editor.get_lod_count(source) != 1:
@@ -160,5 +176,5 @@ def configure(*, coverage=None, distances_cm=None, hysteresis=0.1):
     if len(paths) > 8:
         raise ValueError("Generate at most seven lighter levels for Unreal.")
     hashes = {root / path: entry["files"][path] for path in paths}
-    mesh = build(unreal, source, list(hashes), hashes, editor, known["files"][known["main"]])
+    mesh = build(unreal, source, list(hashes), hashes, editor, known["files"][known["main"]], disable_nanite=nanite)
     return apply(actor, source, mesh, limits, distances_cm is not None, hysteresis)

@@ -13,9 +13,23 @@ static and skeletal mesh actors. The regular Game Assets editor add-on still wor
    `import game_assets_lod as lod`, then `print(lod.configure())`. Save the level.
    Check the imported levels in the generated mesh's editor and try Play in Editor.
 
-**If Nanite is enabled**, you can skip step 3. Unreal can enable Nanite automatically when
-importing a static mesh. Nanite already manages detail, so `lod.configure()` explains why it
-skipped the mesh and leaves Nanite enabled.
+## Static props imported with Nanite
+
+The add-on can import static props with Nanite already enabled. If you want Nanite to manage
+detail, skip step 3. To use the generated levels on the selected prop, leave the imported mesh
+untouched and run this in step 3 instead.
+
+```python
+import game_assets_lod as lod
+print(lod.configure(disable_nanite_on_copy=True))
+```
+
+The editor turns off Nanite only on a new copy before importing the lighter levels. The original
+and other actors using it keep Nanite. Pass the same option when refreshing or adjusting thresholds.
+`lod.remove()` restores the original mesh. This option is for static props only.
+
+Turning off Nanite by hand on the original counts as an edit. Setup protects that edit and
+refuses to proceed, even with the option. Use an unchanged import.
 
 ## Adjust or remove
 
@@ -37,7 +51,7 @@ skipped the mesh and leaves Nanite enabled.
 ## What changes
 
 The editor checks the slot in `game-assets.json` and its import in `game-assets-unreal.json`.
-It leaves manual LODs, forced levels, Nanite and LOD groups alone. Interchange appends up to seven
+It leaves manual LODs, forced levels, LOD groups and the original's Nanite settings alone. Interchange appends up to seven
 generated GLBs as native levels on a duplicate of the original mesh. The component is attached only
 after the import succeeds. A failed import keeps the previous setup. The original GLBs, mesh,
 skeleton, materials, credits and physics assets stay in place.
@@ -48,6 +62,12 @@ assets or animation instances at a boundary. This costs a tick per configured ac
 cameras do not participate. If gameplay overrides the forced level, the component stops interfering.
 
 ## Check both directions
+
+For a Nanite prop, place two instances of the same mesh and configure just one as above.
+Use `lod.inspect()` to find the original and generated meshes. In the Static Mesh Editor, check
+that Nanite is on for the original and off for the copy. The second instance should still use
+the original. After the play test, stop Play and run `lod.remove()` on the first instance.
+Both should now use the same original mesh.
 
 Use a test level with one configured static prop and one configured character playing a looping clip.
 Set the same distance thresholds for both, and start Play with the player camera close to both.

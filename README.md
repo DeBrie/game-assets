@@ -223,6 +223,9 @@ Use the original when the extra key is absent. For Three.js, the optional [web h
 can switch the geometry of a static model or an animated character by screen size or distance.
 It keeps the original meshes, rig and animation player in the scene.
 
+For repeated static props, [GPU instancing in Three.js](docs/web-instancing.md) can draw a whole
+row of fences or shelves together. It saves draw calls. Use lighter models to reduce triangles.
+
 With Blender installed, pass `compare=True` to see the original and simplified models side by side
 in one pose, with the same camera and scale. For a closer look, ask for a visual check on one or more levels.
 

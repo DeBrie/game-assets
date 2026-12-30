@@ -8,7 +8,9 @@ While the look is still open, a project can hold options: named looks with the s
 import contextlib
 import dataclasses
 import datetime
+import fnmatch
 import hashlib
+import itertools
 import json
 import math
 import re
@@ -661,6 +663,35 @@ def swapped(root, slot):
         items.append(shelf.add(record, record["own"], files, f"earlier={n}"))
         records.append(record)
     return items, records
+
+
+_HEARD = ("audio", "voice", "font")  # what a picture says little about
+_FRAME = re.compile(r"\d+(?=\.\w+$)")  # the number of a frame that is a file of its own: walk_001.png
+
+
+def in_game(root, names):
+    """What slots hold now, for cards. names: slots, or patterns like 'car-*'. The numbered slots of one piece of art, like the frames of a walk, are one.
+    -> [(their slots, the record, (source, asset) drawn from the game's own files)], what is heard or read last"""
+    data, order = load(root)["assets"], []
+    for name in names:
+        some = [name] if name in data else fnmatch.filter(data, name)
+        if not some:
+            raise AssetError(f"No slot called {name}. Slots: {', '.join(data) or 'none'}.")
+        order += some
+    alike, shelf = {}, undo.Shelf()
+    for slot in sorted(dict.fromkeys(order), key=lambda s: data[s]["kind"] in _HEARD):
+        entry = data[slot]
+        art, name = entry.get("asset_id") or f"{slot}.png", re.sub(r"[-_]?\d+$", "", slot)
+        row, frame = alike.setdefault((_FRAME.sub("", art) if entry["kind"] in ("sprite", "effect", "ui", "background") else art, entry["status"], name), []), _FRAME.search(art)
+        row.append((int(slot[len(name):].strip("-_") or 0), int(frame[0]) if frame else 0, art, slot))
+    out = []
+    for row in alike.values():
+        row.sort()
+        if len({art for *_, art, _ in row}) == 1 or all(a[1] < b[1] for a, b in itertools.pairwise(row)):  # one sheet, or files numbered like their slots
+            out.append([slot for *_, slot in row])
+        else:
+            out += [[slot] for *_, slot in row]
+    return [(slots, data[slots[0]], lambda e=data[slots[0]]: shelf.add(e, original_files(e), _contents(root, e), "in the game now")) for slots in out]
 
 
 @exclusive

@@ -984,14 +984,17 @@ def project_style(project: Project, look: Look = "", view: View = "",
                   no_tastes: Annotated[bool | None, _about("Leave the user's tastes, and which packs their earlier games used, out of this game.")] = None,
                   credit: Annotated[bool | None, _about("Also use CC-BY and OGA-BY art, which needs a credit line in the game. Only when the user agrees.")] = None,
                   why: Annotated[str, _about("One line on why this style: the pictures, docs or wish of the user it comes from. Kept for the next session.")] = "",
-                  lod: LodSetting = None) -> str:
+                  lod: LodSetting = None,
+                  draw_budget: Annotated[int | None, Field(ge=0, description="Estimated draws per scene pass. 0 restores 600.")] = None,
+                  triangle_budget: Annotated[int | None, Field(ge=0, description="Triangles per scene pass. 0 restores 2,000,000.")] = None) -> str:
     """Read a game's style, or set it by passing look, view and engine (later calls can change one value). Call it first in every project.
     With only project it just reads. Setting makes the game's folder when only that is missing, and writes game-assets.json and ASSET_CREDITS.md in the project, and asset-paths.json once a web game has art.
     Still undecided? Set only the engine, then compare looks with style_option. The filters apply to every search in this project; false or 0 turns one off.
     With credit, asset_place writes each credit line in ASSET_CREDITS.md. Automatic LODs are off unless requested. Set lod for future placements and finalizations."""
     changes = {"look": look, "view": view, "engine": engine, "tile_px": tile_px, "asset_dir": asset_dir.strip("/"), "notes": notes, "references": None if references is None else references[:4],
-               "only_matching": only_matching, "no_ai": no_ai, "max_triangles": max_triangles, "credit": credit, "no_tastes": no_tastes, "why": why, "lod": lod}
-    setting = any(v not in ("", 0, None) for v in changes.values()) or any(changes[k] is not None for k in games.FILTERS)
+               "only_matching": only_matching, "no_ai": no_ai, "max_triangles": max_triangles, "credit": credit, "no_tastes": no_tastes, "why": why, "lod": lod,
+               "draw_budget": draw_budget, "triangle_budget": triangle_budget}
+    setting = any(v not in ("", 0, None) for v in changes.values()) or any(changes[k] is not None for k in games.FILTERS + games.SCENE_BUDGETS)
     if setting and _to_be(project):
         Path(project).mkdir()  # a new game: its style can come before its first file
     if not setting and _to_be(project):
@@ -1510,13 +1513,16 @@ class Spot(BaseModel):
 def scene_look(project: Project,
                find: Annotated[str, _about("Only things with one of these words in their name, comma separated, like 'door, wall'. Empty: everything.")] = "",
                around: Annotated[str, _about("The name of a thing from an earlier answer: the picture shows it and what is near it. Empty: the whole scene.")] = "",
-               picture: Annotated[bool, _about("Also give a picture of the scene.")] = True, editor: Editor = "") -> list[str | Image]:
+               picture: Annotated[bool, _about("Also give a picture of the scene.")] = True, editor: Editor = "",
+               budget: Annotated[bool, _about("Show estimated draws, triangles and possible savings against the project limits, even below them.")] = False) -> list[str | Image]:
     """See the scene that is open in the user's Unity, Godot, Unreal or Blender: every thing in it with its place and size, and a picture.
     Use it before scene_add to find where something goes, and after scene_add and scene_change to check how it looks. For the files of a game and not its scene, use asset_audit.
     It works when the user has switched it on in the editor's Game Assets panel. Is it off, or closed? The answer says how to switch it on: ask the user."""
-    said = scene.ask(games.root_of(project), {"do": "look", "find": [w.strip().lower() for w in find.split(",") if w.strip()], "around": around, "picture": picture}, editor)
+    root = games.root_of(project)
+    words = [w.strip().lower() for w in find.split(",") if w.strip()]
+    said = scene.ask(root, {"do": "look", "find": words, "around": around, "picture": picture}, editor)
     rows = said["things"]
-    out = [f"Scene {said['scene']}, {said['space']} {said['count']} things" + (f", the first {len(rows)} (use find for others)" if said["count"] > len(rows) else "") + ":", *(f"  {scene.told(r)}" for r in rows), *scene.heavy(games.root_of(project), said)]
+    out = [f"Scene {said['scene']}, {said['space']} {said['count']} things" + (f", the first {len(rows)} (use find for others)" if said["count"] > len(rows) else "") + ":", *(f"  {scene.told(r)}" for r in rows), *scene.heavy(root, said, budget=budget, filtered=bool(words))]
     return ["\n".join(out), *([Image(data=png, format="png")] if (png := scene.picture(said)) else [])]
 
 

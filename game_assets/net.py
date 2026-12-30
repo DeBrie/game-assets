@@ -1,4 +1,5 @@
 """Every download goes through here: HTTPS, named hosts only, size capped, cached."""
+import email.utils
 import hashlib
 import http.client
 import json
@@ -37,7 +38,7 @@ ALLOWED = {
     "lazytextures.net", "www.lazytextures.com", "www.texturecan.com",
     "api.itch.io", "api.sketchfab.com", "media.sketchfab.com", "sketchfab-prod-media.s3.amazonaws.com",
     "www.autosprite.io", "pub-63ab27389d044634a73e89c1a0c6d4a6.r2.dev",  # AutoSprite's pages and where it keeps its files
-    "poly.hoze.studio", "assets.hoze.studio", "gameassets.co",  # Hoze keeps its files on the second one
+    "horrd.com", "poly.hoze.studio", "assets.hoze.studio", "gameassets.co",  # Hoze keeps its files on the second one
     "pypi.org",  # only to see whether a newer version of this tool is out
     "collectionapi.metmuseum.org", "images.metmuseum.org", "images2.metmuseum.org",
 }
@@ -219,6 +220,50 @@ def _read(r, url, most):
     return b"".join(parts)
 
 
+class Later(AssetError):
+    """The site was asked too often and said how long to wait."""
+    def __init__(self, url, wait):
+        self.wait = math.ceil(wait)
+        long = f"{self.wait} seconds" if wait < 120 else f"{math.ceil(wait / 60)} minutes" if wait < 7200 else f"{math.ceil(wait / 3600)} hours"
+        super().__init__(f"Download failed: {url}: HTTP Error 429: {urllib.parse.urlsplit(url).hostname} gives no more for now. It says to try again in {long}.")
+
+
+LONGEST_WAIT = 25 * 3600  # a limit for a day ends within one
+
+
+def _rest_note(url):
+    """Where it is kept how long a site asked to be left alone. A limit on models says nothing about pictures and lists, so each ending has its own."""
+    parts = urllib.parse.urlsplit(url)
+    return CACHE / "rest" / f"{parts.hostname}{os.path.splitext(parts.path)[1][:8].lower()}"
+
+
+def _left_alone(url):
+    try:
+        until = float(_rest_note(url).read_text())
+    except (OSError, ValueError):
+        return
+    if 0 < (wait := until - time.time()) <= LONGEST_WAIT:
+        raise Later(url, wait)
+
+
+def _asks_to_wait(url, e):
+    """Later, when the site's answer says how long to wait. It is written down: the next command is a run of its own."""
+    says = (e.headers.get("Retry-After") or "").strip() if getattr(e, "code", 0) == 429 and e.headers else ""
+    try:
+        wait = float(says) if says.isdigit() else email.utils.parsedate_to_datetime(says).timestamp() - time.time()
+    except ValueError:
+        return None
+    if wait <= 0:
+        return None
+    wait = min(wait, LONGEST_WAIT)
+    write_atomic(_rest_note(url), str(time.time() + wait).encode())
+    return Later(url, wait)
+
+
+def _failed(url, e):
+    return _asks_to_wait(url, e) or AssetError(f"Download failed: {url}: {e}")
+
+
 def get(url, max_age=None, keep=True):
     """Bytes at url. max_age: seconds a cached copy stays good; None keeps it for good. keep=False never reads or writes a copy, for links that are only good for a moment."""
     check_url(url)
@@ -228,6 +273,7 @@ def get(url, max_age=None, keep=True):
         data = path.read_bytes()
         used(path)
         return data
+    _left_alone(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     if keyed := KEYED.get(urllib.parse.urlsplit(url).hostname):
         name, header, default, before = keyed
@@ -239,7 +285,7 @@ def get(url, max_age=None, keep=True):
         with _opener.open(request, timeout=60) as r:
             data, size, packed = _read(r, url, MAX_BYTES), int(r.headers.get("Content-Length") or 0), r.headers.get("Content-Encoding") == "gzip"
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
-        raise AssetError(f"Download failed: {url}: {e}") from e
+        raise _failed(url, e) from e
     if len(data) > MAX_BYTES:
         raise AssetError(f"{url} is over {MAX_BYTES // 2**20} MB. Pick a lower resolution.")
     if len(data) < size:
@@ -275,6 +321,7 @@ def get_range(url, start, size, known_as=""):
     if path.exists():
         used(path)
         return path.read_bytes()
+    _left_alone(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Range": f"bytes={start}-{start + size - 1}"})
     try:
         with _opener.open(request, timeout=60) as r:
@@ -282,7 +329,7 @@ def get_range(url, start, size, known_as=""):
                 raise AssetError(f"{url} does not send part of a file.")
             data = _read(r, url, size)
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
-        raise AssetError(f"Download failed: {url}: {e}") from e
+        raise _failed(url, e) from e
     if len(data) != size:
         raise AssetError(f"Download cut off: {url}. Try again.")
     write_atomic(path, data)
@@ -296,11 +343,12 @@ def size(url, known_as=""):
     if path.exists():
         used(path)
         return int(path.read_bytes())
+    _left_alone(url)
     try:
         with _opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"}), timeout=60) as r:
             total = (r.headers.get("Content-Range") or "").rpartition("/")[2]
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError) as e:
-        raise AssetError(f"Download failed: {url}: {e}") from e
+        raise _failed(url, e) from e
     if not total.isdigit():
         raise AssetError(f"{url} does not send part of a file.")
     write_atomic(path, total.encode())

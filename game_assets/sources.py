@@ -85,6 +85,7 @@ class Source:
     museum = False  # photos and scans of real objects
     at_once = 4  # questions a live site gets at a time, from all searches together
     credit_only = False  # all or nearly all it has asks for credit: a game that takes only CC0 needn't wait for it
+    only_placed = False  # its maker counts every model that is sent, so one is fetched to be placed and never just to look at it
     live = False  # a site that is asked for every search, not a catalog that is read once: a search waits only so long for it
 
     def ready(self, kind):
@@ -104,6 +105,22 @@ class Source:
     def _itself(self, asset):
         """The first of its files as its picture. None for a model, which gets drawn."""
         return None if asset.kind == "model" else self._read(asset, next(iter(asset.ref["files"].values())))
+
+
+def too_soon(source, asset):
+    """Whether looking at this model would be a download that its maker gives only for a placement."""
+    if not getattr(source, "only_placed", False) or asset.kind != "model":
+        return False
+    if not net.kept(asset.ref["url"]):
+        return True
+    return asset.ref["sha256"] not in ("", hashlib.sha256(net.get(asset.ref["url"])).hexdigest())  # a damaged copy would be fetched again
+
+
+def peek(source, asset, fmt, resolution):
+    """The files of an asset, only to look at them."""
+    if too_soon(source, asset):
+        raise AssetError(f"{asset.author} sends the model only when it is placed. Until then there is its picture.")
+    return source.fetch(asset, fmt, resolution)
 
 
 # ---------- word matching shared by the pack and library sources ----------
@@ -395,7 +412,7 @@ def moves_of(asset, end=math.inf):
         if "glb" not in asset.formats or "entry" in asset.ref and "files" not in asset.ref:
             return None
         with net.light(25 * 2**20, end):  # not every source says how big a model is
-            files = SOURCES[asset.source].fetch(asset, "glb", "1k")
+            files = peek(SOURCES[asset.source], asset, "glb", "1k")
         return next(([c[0] for c in glb.motion(data)["clips"]] for name, data in files.items() if name.endswith(".glb")), None)
     if asset.kind != "sprite" or not hasattr(SOURCES[asset.source], "in_pack"):
         return None
@@ -2576,6 +2593,39 @@ class GameAssetsCo(Catalog):
         return evidence(licenses.classify(net.get_json(url, max_age=0)["license"]["free"]), url, stated_by="GameAssets.co, for the free files in the prop's record")
 
 
+class Horrd(Catalog):
+    """Its maker said yes to this in issue 243: the list and the pictures are free to read, and a model is fetched only when somebody places it."""
+    name = "horrd"
+    only_placed = True
+    label = "Horrd (horrd.com), its own CC0 models in real-world size, all marked AI-made: furniture, kitchens, bathrooms, food, tools, street props, shops and buildings, very detailed"
+    SITE = "https://horrd.com"
+    SIZE = re.compile(r"(\d[\d.,]*?) [x×] (\d[\d.,]*?) [x×] (\d[\d.,]*)(?P<mm> mm)?")
+    NOISE = re.compile(r"universal \w+|collection\d+|[A-Z]+\d+|floor|wall|ceiling|table|interior|archviz|gltf|pbr", re.I)  # tags that say nothing about the thing: "wall" and "table" are where it goes
+    GARDEN = "-collection38-cc0"  # the 20 plants of the Horrd Garden pack, which has them lighter
+
+    def load(self):
+        out = []
+        for d in net.get_json(f"{self.SITE}/assets/catalog.json", DAY)["items"]:
+            file = d["files"].get("GLB") or {}
+            if (d["provider"], d["kind"], d["license"]) != ("horrd", "Model", "CC0-1.0") or not file.get("path") or d["id"].endswith(self.GARDEN):
+                continue
+            *line, title = d["title"].replace(" — ", " · ").split(" · ")  # "Universal Home · Kitchen — Pan", "Universal City H183 · Bike share dock", or only the name
+            kit = re.match(r"Universal [A-Z][a-z]+", d["title"])
+            says, _, tags = d["description"].partition("Tags")
+            tags = [t.strip() for t in tags.lstrip(":— ").split(".")[0].split(",")]
+            size, triangles = self.SIZE.search(d["description"]), re.search(r"([\d,]+) triangles", d["description"])
+            metres = tuple(float(n.rstrip(".,").replace(",", "")) / (1000 if size["mm"] else 1) for n in size.group(1, 3, 2)) if size else ()  # it has z up, the files have y up
+            out.append(Asset(f"horrd:{d['id']}", self.name, title, "model", "Horrd", f"{self.SITE}/asset/{d['id']}", look="realistic", view="3d", pack=kit[0] if kit else "Horrd",
+                             tags=" ".join([*(w for w in line if not w.startswith("Universal ") and not self.NOISE.fullmatch(w)), re.split(r"(?:Width × depth × height|Dimensions) ", says[:size.start()])[0] if size else "", *(t for t in tags if not self.NOISE.fullmatch(t))]),
+                             formats=["glb"], triangles=int(triangles[1].replace(",", "")) if triangles else 0, metres=metres, detail=_metres(metres), made="AI",
+                             ref={"key": d["id"], "url": f"{self.SITE}/assets/{file['path']}", "sha256": file["sha256"], "ext": "glb", "thumb": f"{self.SITE}/assets/{d['files']['Preview']['path']}" if "Preview" in d["files"] else ""}))
+        return out
+
+    def check_license(self, asset):
+        url = f"{self.SITE}/v1/assets/{asset.ref['key']}"
+        return evidence(licenses.classify(net.get_json(url, max_age=0)["license"]), url, stated_by="Horrd, in the model's record")
+
+
 # ---------- libraries with an open JSON API, one record per asset ----------
 
 def _metres(sizes):
@@ -3584,7 +3634,7 @@ class Iconify(Source):
 BRANDS = "can show a real brand"
 SOURCES = {s.name: s for s in (
     PolyHaven(), AmbientCG(), PolyPizza(), OpenAssets(), Mint(), Avatars(), Smithsonian(), OpenGameArt(), OpenGameArtBy(), GodotStore(), Kenney3D(), Cleveland(),
-    ThreeDAssets(), Spritefetch(), FreeGame3D(), Polyfork(), Grab3D(), Icosa(), Sketchfab(), TheMet(), Scenario(), Fsd50k(), PurpleMaple(), PixelGrove(), Mesh2Motion(), AutoSprite(), LazyTextures(), TextureCan(), Hoze(), GameAssetsCo(),
+    ThreeDAssets(), Spritefetch(), FreeGame3D(), Polyfork(), Grab3D(), Icosa(), Sketchfab(), TheMet(), Scenario(), Fsd50k(), PurpleMaple(), PixelGrove(), Mesh2Motion(), AutoSprite(), LazyTextures(), TextureCan(), Hoze(), GameAssetsCo(), Horrd(),
     Hub3D("googlepoly", "Google Poly, the models its makers shared before it closed", look="lowpoly", credit="CC-BY-3.0"),
     Hub3D("abo", "Amazon Berkeley Objects, furniture and household products in real size", look="realistic", credit="CC-BY-4.0", note=BRANDS),
     Hub3D("simready", "NVIDIA SimReady, props, tools and food", look="realistic", credit="CC-BY-4.0", note=BRANDS),
@@ -3611,7 +3661,7 @@ SOURCES = {s.name: s for s in (
 
 # Whose word the license is where a placement checks it. "a copy": someone who passes the art on repeats what the maker said.
 SAID_BY = {name: who for who, names in {
-    "the maker": "polyhaven ambientcg openassets mint scenario lazytextures texturecan polyfork quaternius kaykit superpowers lowpolyworld scandihome gobkit sint purplemaple pixelgrove autosprite mesh2motion hoze gameassetsco",
+    "the maker": "polyhaven ambientcg openassets mint scenario lazytextures texturecan polyfork quaternius kaykit superpowers lowpolyworld scandihome gobkit sint purplemaple pixelgrove autosprite mesh2motion hoze gameassetsco horrd",
     "the uploader": "opengameart opengameart_by godotstore fsd50k icosa sketchfab",
     "the museum": "smithsonian cleveland themet",
     "the site": "polypizza avatars 3dassets spritefetch freegame3d grab3d iconify",

@@ -3,6 +3,7 @@ import asyncio
 import base64
 import collections
 import email.message
+import email.utils
 import gzip
 import hashlib
 import importlib
@@ -2669,6 +2670,103 @@ def test_hoze_shows_each_model_once_and_standing_up(monkeypatch):
     a = found["hoze:chair_cafe"]
     assert (a.title, a.metres, a.pack, a.triangles) == ("Café chair, oak", (0.4, 0.9, 0.46), "coffee house", 0) and "86 faces" in a.detail  # faces have four corners and more, so they aren't a number of triangles
     assert source.check_license(a)["license"] == "CC0-1.0" and asked == ["https://poly.hoze.studio/llms.txt"]
+
+
+def test_horrd_has_its_own_models_in_real_size(monkeypatch):
+    def model(key, title, says, **more):
+        return {"id": key, "provider": "horrd", "kind": "Model", "license": "CC0-1.0", "title": title, "description": says, "files": {
+            "GLB": {"path": f"files/{key}-model.glb", "sha256": hashlib.sha256(b"glTF").hexdigest()}, "Preview": {"path": f"files/{key}-preview.png"}}} | more
+    hood = "Wall hood. 1,350 \u00d7 500 \u00d7 8 mm (width \u00d7 depth \u00d7 height). 29,984 triangles. Materials include Furrowed bark. Tags: Universal Home, Large appliances, Wall hood, wall, interior, archviz, glTF, PBR. Source includes scripts."
+    items = [model("home-1", "Universal Home \u00b7 Large appliances \u2014 Wall hood", hood), model("city-1", "Universal City H183 \u00b7 Bike dock", "Blue docks. Dimensions XYZ in metres 2.5 x 0.5 x 1.6. 27184 triangles. Tags \u2014 bike dock, rental."),
+             model("cove", "Cove Chair", "CC0 edition. Tags: Cove, Universal Furniture, dining chair. 574.4 \u00d7 500.9 \u00d7 806 mm W/D/H. 9 triangles."), model("home-2-collection38-cc0", "Universal Home \u00b7 Garden plants \u2014 Boxwood", hood),
+             model("other", "Theirs", hood, provider="polyhaven"), model("paid", "Paid", hood, license="CC-BY-4.0"), model("wood", "Wood", hood, kind="Texture"), model("none", "None", hood, files={})]
+    says = {"license": "CC0-1.0"}
+    monkeypatch.setattr(net, "get_json", lambda url, max_age=None: {"items": items} if url.endswith("/assets/catalog.json") else says)
+    source = sources.Horrd()
+    found = {a.id: a for a in source.all().values()}
+    assert list(found) == ["horrd:home-1", "horrd:city-1", "horrd:cove"] and all(a.made == "AI" and a.author == "Horrd" for a in found.values())
+    a, b, c = found.values()
+    assert (a.title, a.pack, a.metres, a.triangles) == ("Wall hood", "Universal Home", (1.35, 0.008, 0.5), 29984) and (b.title, b.pack, b.metres, b.triangles) == ("Bike dock", "Universal City", (2.5, 1.6, 0.5), 27184)
+    assert (c.title, c.pack, c.metres, c.triangles) == ("Cove Chair", "Horrd", (0.5744, 0.806, 0.5009), 9)
+    assert source.search("appliances", "model") and source.search("rental", "model") and not source.search("bark", "model") and not source.search("interior", "model")
+    assert source.check_license(a)["license"] == "CC0-1.0" and source.check_license(a)["stated_by"].startswith("Horrd")
+    says["license"] = "CC-BY-NC-4.0"
+    assert not source.check_license(a)["license"]
+    monkeypatch.setattr(net, "get", lambda url, *a, **k: b"glTF" if url == "https://horrd.com/assets/files/home-1-model.glb" else b"")
+    assert source.fetch(a, "glb", "1k") == {"model.glb": b"glTF"}
+
+
+def test_a_model_that_is_only_for_placing_is_never_fetched_to_look_at_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(net, "CACHE", tmp_path)
+    url, asked = "https://horrd.com/assets/files/home-1-model.glb", []
+    monkeypatch.setattr(net, "get", lambda url, *a, **k: asked.append(url) or png_of(Image.new("RGB", (8, 8))) if url.endswith(".png") else pytest.fail(f"fetched {url}"))
+    source = sources.Horrd()
+    a = sources.Asset("horrd:home-1", "horrd", "Wall hood", "model", "Horrd", "https://horrd.com/asset/home-1", formats=["glb"], ref={"key": "home-1", "url": url, "sha256": "", "ext": "glb", "thumb": "https://horrd.com/assets/files/home-1-preview.png"})
+    _, notes = preview.sheet([(source, a)])
+    assert any("only when it is placed" in n for n in notes) and len(asked) == 1
+    with pytest.raises(AssetError, match="only when it is placed"):
+        sources.moves_of(a)
+    net.write_atomic(net._cached(url), b"glTF")  # on this computer already, from a placement
+    monkeypatch.setattr(net, "get", lambda url, *a, **k: b"glTF")
+    assert not sources.too_soon(source, a) and sources.peek(source, a, "glb", "1k") == {"model.glb": b"glTF"}
+    assert sources.too_soon(source, replace(a, ref=a.ref | {"sha256": "0" * 64}))  # a damaged copy: looking would fetch it again
+
+
+@pytest.mark.parametrize("says, wait, words", [("50", 50, "50 seconds"), ("18000", 18000, "5 hours"), ("9999999", net.LONGEST_WAIT, "25 hours"), ("date", 600, "10 minutes")])
+def test_a_site_that_says_how_long_to_wait_is_left_alone_until_then(monkeypatch, tmp_path, says, wait, words):
+    asked = []
+
+    def refuse(request, timeout=0):
+        asked.append(request.full_url)
+        headers = email.message.Message()
+        headers["Retry-After"] = email.utils.formatdate(time.time() + 600, usegmt=True) if says == "date" else says
+        raise urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", headers, None)
+    monkeypatch.setattr(net, "CACHE", tmp_path)
+    monkeypatch.setattr(net._opener, "open", refuse)
+    for file in ("a.glb", "b.glb"):  # the second one is not asked for at all
+        with pytest.raises(net.Later, match=words) as e:
+            net.get(f"https://horrd.com/assets/files/{file}")
+        assert wait - 5 < e.value.wait <= wait and "HTTP Error 429" in str(e.value)
+    assert len(asked) == 1
+    with pytest.raises(AssetError):
+        net.get("https://horrd.com/assets/files/a.png")  # a limit on models doesn't stop the pictures
+    assert len(asked) == 2
+    for part in (lambda url: net.get_range(url, 0, 10), net.size):  # one file out of a big zip waits too
+        with pytest.raises(net.Later):
+            part("https://horrd.com/assets/files/c.glb")
+        with pytest.raises(net.Later):
+            part("https://horrd.com/assets/files/c.zip")
+    assert len(asked) == 3  # the first .zip was asked for, and it said to wait
+    now = time.time()
+    monkeypatch.setattr(net.time, "time", lambda: now + wait + 5)
+    with pytest.raises(AssetError):
+        net.get("https://horrd.com/assets/files/b.glb")
+    assert len(asked) == 4
+
+
+def test_a_refusal_without_a_time_is_as_before(monkeypatch, tmp_path):
+    def refuse(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 429, "Too Many Requests", email.message.Message(), None)
+    monkeypatch.setattr(net, "CACHE", tmp_path)
+    monkeypatch.setattr(net._opener, "open", refuse)
+    with pytest.raises(AssetError, match="HTTP Error 429") as e:
+        net.get("https://horrd.com/assets/files/a.glb")
+    assert not isinstance(e.value, net.Later) and not (tmp_path / "rest").exists()
+
+
+def test_placing_does_not_sit_out_a_wait_of_hours(monkeypatch):
+    slept = []
+    monkeypatch.setattr(server.time, "sleep", slept.append)
+
+    def fill(wait):
+        raise net.Later("https://horrd.com/assets/files/a.glb", wait)
+    busy = set()
+    with pytest.raises(AssetError, match="try again in 5 hours"):
+        server._in_turn("horrd", busy, fill, 18000)
+    assert busy == {"horrd"} and not slept
+    with pytest.raises(AssetError, match="25 seconds"):
+        server._in_turn("horrd", set(), fill, 25)
+    assert slept == [25, 30]
 
 
 def test_gameassetsco_only_has_the_free_props(monkeypatch):

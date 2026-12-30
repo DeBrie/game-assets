@@ -1,0 +1,116 @@
+{
+  "4096": {
+    "responses": {
+      "default": "placeholder: 0\nfinal: 6\n  4 slots by Fixture, CC0:\n    broken (broken), castle-wall (castle-wall), flag (flag), gate (gate)\n  summer/tile: summer/tile by Fixture, CC0\n  winter/tile: winter/tile by Fixture, CC0\nsize: 0.3 MB in all, the heaviest: castle-wall 0.3 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0",
+      "default-textures": "placeholder: 0\nfinal: 6\n  4 slots by Fixture, CC0:\n    broken (broken), castle-wall (castle-wall), flag (flag), gate (gate)\n  summer/tile: summer/tile by Fixture, CC0\n  winter/tile: winter/tile by Fixture, CC0\nsize on disk: 287.6 KiB in all, the heaviest: castle-wall 264.9 KiB, gate 22.0 KiB, flag 552 B\nGPU texture estimate (RGBA8). Each group assumes all its known images are loaded together, sharing identical encoded bytes.\nUnknown images are excluded. Actual usage depends on import settings, GPU compression, sharing and streaming.\nshared slots: 4 unique, 75.0 MiB base, 100.0 MiB with mipmaps, 1 unknown.\n  castle-wall / color.jpg (color): 4096 \u00d7 4096, 64.0 MiB base, 85.3 MiB with mipmaps, 256.6 KiB encoded.\n    At 2048 \u00d7 2048: 21.3 MiB with mipmaps, saving 64.0 MiB.\n  castle-wall / normal.png (normal): 2048 \u00d7 1024, 8.0 MiB base, 10.7 MiB with mipmaps, 8.3 KiB encoded.\n    At 1024 \u00d7 512: 2.7 MiB with mipmaps, saving 8.0 MiB.\n  gate / gate.glb image 0 Stone (baseColor, emissive): 1024 \u00d7 512, 2.0 MiB base, 2.7 MiB with mipmaps, 2.6 KiB encoded.\n    At 512 \u00d7 256: 682.7 KiB with mipmaps, saving 2.0 MiB.\n    Possible duplicate (counted once): gate / gate.lod1.glb image 0 Stone (baseColor, emissive)\n  flag / flag.webp: 512 \u00d7 512, 1.0 MiB base, 1.3 MiB with mipmaps, 552 B encoded.\n    At 256 \u00d7 256: 341.3 KiB with mipmaps, saving 1.0 MiB.\n  broken / broken.png: unknown (missing, unreadable or unsupported)\nlook summer: 1 unique, 84 B base, 100 B with mipmaps, 0 unknown.\n  summer/tile / tile.png: 7 \u00d7 3, 84 B base, 100 B with mipmaps, 76 B encoded.\n    At 3 \u00d7 1: 16 B with mipmaps, saving 84 B.\nlook winter: 1 unique, 36 B base, 64 B with mipmaps, 0 unknown.\n  winter/tile / tile.png: 1 \u00d7 9, 36 B base, 64 B with mipmaps, 74 B encoded.\n    At 1 \u00d7 4: 28 B with mipmaps, saving 36 B.\nproblems: 0",
+      "short": "placeholder: 0\nfinal: 6\nsize: 0.3 MB in all, the heaviest: castle-wall 0.3 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0",
+      "short-textures": "placeholder: 0\nfinal: 6\nsize on disk: 287.6 KiB in all, the heaviest: castle-wall 264.9 KiB, gate 22.0 KiB, flag 552 B\nGPU texture estimate (RGBA8). Each group assumes all its known images are loaded together, sharing identical encoded bytes.\nUnknown images are excluded. Actual usage depends on import settings, GPU compression, sharing and streaming.\nshared slots: 4 unique, 75.0 MiB base, 100.0 MiB with mipmaps, 1 unknown.\n  castle-wall / color.jpg (color): 4096 \u00d7 4096, 64.0 MiB base, 85.3 MiB with mipmaps, 256.6 KiB encoded.\n    At 2048 \u00d7 2048: 21.3 MiB with mipmaps, saving 64.0 MiB.\n  castle-wall / normal.png (normal): 2048 \u00d7 1024, 8.0 MiB base, 10.7 MiB with mipmaps, 8.3 KiB encoded.\n    At 1024 \u00d7 512: 2.7 MiB with mipmaps, saving 8.0 MiB.\n  gate / gate.glb image 0 Stone (baseColor, emissive): 1024 \u00d7 512, 2.0 MiB base, 2.7 MiB with mipmaps, 2.6 KiB encoded.\n    At 512 \u00d7 256: 682.7 KiB with mipmaps, saving 2.0 MiB.\n    Possible duplicates: 1 (counted once).\nlook summer: 1 unique, 84 B base, 100 B with mipmaps, 0 unknown.\n  summer/tile / tile.png: 7 \u00d7 3, 84 B base, 100 B with mipmaps, 76 B encoded.\n    At 3 \u00d7 1: 16 B with mipmaps, saving 84 B.\nlook winter: 1 unique, 36 B base, 64 B with mipmaps, 0 unknown.\n  winter/tile / tile.png: 1 \u00d7 9, 36 B base, 64 B with mipmaps, 74 B encoded.\n    At 1 \u00d7 4: 28 B with mipmaps, saving 36 B.\nproblems: 0"
+    },
+    "before": {
+      "ASSET_CREDITS.md": "4412fd599f335c1d7838a2ae70ca717a33cd9d3b925d5f0a16427d9990a6bc9a",
+      "game-assets.json": "ab1afdd204781829a9c36777176acf4f77e0c6c4d2e4a53967898734e7e5ce79",
+      "public/assets/asset-paths.json": "a83d5698ffb875eaea71f1332a31d153032e3873fb535d1766bb4163ed606859",
+      "public/assets/models/gate.glb": "37a94b9ccfd168dd9d369841a6d25d8c89dab82f2f3ae37411d7ca036d11cd7e",
+      "public/assets/models/gate.lod1.glb": "b5f8c33614c3c141b897b10c20cc6fef2711a1f7189eba33480a343d532c0d15",
+      "public/assets/options/summer/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/summer/textures/tile.png": "39f240b23dc6cd010e52311cb7684debebba27c08c4fb627296a93274ef5057e",
+      "public/assets/options/winter/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/winter/textures/tile.png": "f37b454a4237c41bad186d7cf5432c6a4b608ea4acf8a607d09fc2a86c14d058",
+      "public/assets/sprites/broken.png": "d09d25f7ff8034421b2d9152fa4cdaddb979a477fbba39b684327b7f0f090787",
+      "public/assets/sprites/flag.webp": "483f1fb856faa31274123958aeced16771599f85095b9fa5bf24746d52d4a5f9",
+      "public/assets/textures/castle-wall/color.jpg": "d15c3acc5ad8d945acc05efe334596567d3b585ccc35a2a9c568e9c3d56ccd12",
+      "public/assets/textures/castle-wall/normal.png": "1daccf03a20a654bc706ad00f0d95a71ce217402d11edba341b7a10d34851819"
+    },
+    "after": {
+      "ASSET_CREDITS.md": "4412fd599f335c1d7838a2ae70ca717a33cd9d3b925d5f0a16427d9990a6bc9a",
+      "game-assets.json": "ab1afdd204781829a9c36777176acf4f77e0c6c4d2e4a53967898734e7e5ce79",
+      "public/assets/asset-paths.json": "a83d5698ffb875eaea71f1332a31d153032e3873fb535d1766bb4163ed606859",
+      "public/assets/models/gate.glb": "37a94b9ccfd168dd9d369841a6d25d8c89dab82f2f3ae37411d7ca036d11cd7e",
+      "public/assets/models/gate.lod1.glb": "b5f8c33614c3c141b897b10c20cc6fef2711a1f7189eba33480a343d532c0d15",
+      "public/assets/options/summer/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/summer/textures/tile.png": "39f240b23dc6cd010e52311cb7684debebba27c08c4fb627296a93274ef5057e",
+      "public/assets/options/winter/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/winter/textures/tile.png": "f37b454a4237c41bad186d7cf5432c6a4b608ea4acf8a607d09fc2a86c14d058",
+      "public/assets/sprites/broken.png": "d09d25f7ff8034421b2d9152fa4cdaddb979a477fbba39b684327b7f0f090787",
+      "public/assets/sprites/flag.webp": "483f1fb856faa31274123958aeced16771599f85095b9fa5bf24746d52d4a5f9",
+      "public/assets/textures/castle-wall/color.jpg": "d15c3acc5ad8d945acc05efe334596567d3b585ccc35a2a9c568e9c3d56ccd12",
+      "public/assets/textures/castle-wall/normal.png": "1daccf03a20a654bc706ad00f0d95a71ce217402d11edba341b7a10d34851819"
+    },
+    "upstream": {
+      "default": "placeholder: 0\nfinal: 6\n  4 slots by Fixture, CC0:\n    broken (broken), castle-wall (castle-wall), flag (flag), gate (gate)\n  summer/tile: summer/tile by Fixture, CC0\n  winter/tile: winter/tile by Fixture, CC0\nsize: 0.3 MB in all, the heaviest: castle-wall 0.3 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0",
+      "short": "placeholder: 0\nfinal: 6\nsize: 0.3 MB in all, the heaviest: castle-wall 0.3 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0"
+    },
+    "file_sizes": {
+      "ASSET_CREDITS.md": 570,
+      "game-assets.json": 3215,
+      "public/assets/asset-paths.json": 254,
+      "public/assets/models/gate.glb": 15312,
+      "public/assets/models/gate.lod1.glb": 7172,
+      "public/assets/options/summer/asset-paths.json": 40,
+      "public/assets/options/summer/textures/tile.png": 76,
+      "public/assets/options/winter/asset-paths.json": 40,
+      "public/assets/options/winter/textures/tile.png": 74,
+      "public/assets/sprites/broken.png": 17,
+      "public/assets/sprites/flag.webp": 552,
+      "public/assets/textures/castle-wall/color.jpg": 262773,
+      "public/assets/textures/castle-wall/normal.png": 8535
+    }
+  },
+  "2048": {
+    "responses": {
+      "default": "placeholder: 0\nfinal: 6\n  4 slots by Fixture, CC0:\n    broken (broken), castle-wall (castle-wall), flag (flag), gate (gate)\n  summer/tile: summer/tile by Fixture, CC0\n  winter/tile: winter/tile by Fixture, CC0\nsize: 0.1 MB in all, the heaviest: castle-wall 0.1 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0",
+      "default-textures": "placeholder: 0\nfinal: 6\n  4 slots by Fixture, CC0:\n    broken (broken), castle-wall (castle-wall), flag (flag), gate (gate)\n  summer/tile: summer/tile by Fixture, CC0\n  winter/tile: winter/tile by Fixture, CC0\nsize on disk: 95.6 KiB in all, the heaviest: castle-wall 72.9 KiB, gate 22.0 KiB, flag 552 B\nGPU texture estimate (RGBA8). Each group assumes all its known images are loaded together, sharing identical encoded bytes.\nUnknown images are excluded. Actual usage depends on import settings, GPU compression, sharing and streaming.\nshared slots: 4 unique, 27.0 MiB base, 36.0 MiB with mipmaps, 1 unknown.\n  castle-wall / color.jpg (color): 2048 \u00d7 2048, 16.0 MiB base, 21.3 MiB with mipmaps, 64.6 KiB encoded.\n    At 1024 \u00d7 1024: 5.3 MiB with mipmaps, saving 16.0 MiB.\n  castle-wall / normal.png (normal): 2048 \u00d7 1024, 8.0 MiB base, 10.7 MiB with mipmaps, 8.3 KiB encoded.\n    At 1024 \u00d7 512: 2.7 MiB with mipmaps, saving 8.0 MiB.\n  gate / gate.glb image 0 Stone (baseColor, emissive): 1024 \u00d7 512, 2.0 MiB base, 2.7 MiB with mipmaps, 2.6 KiB encoded.\n    At 512 \u00d7 256: 682.7 KiB with mipmaps, saving 2.0 MiB.\n    Possible duplicate (counted once): gate / gate.lod1.glb image 0 Stone (baseColor, emissive)\n  flag / flag.webp: 512 \u00d7 512, 1.0 MiB base, 1.3 MiB with mipmaps, 552 B encoded.\n    At 256 \u00d7 256: 341.3 KiB with mipmaps, saving 1.0 MiB.\n  broken / broken.png: unknown (missing, unreadable or unsupported)\nlook summer: 1 unique, 84 B base, 100 B with mipmaps, 0 unknown.\n  summer/tile / tile.png: 7 \u00d7 3, 84 B base, 100 B with mipmaps, 76 B encoded.\n    At 3 \u00d7 1: 16 B with mipmaps, saving 84 B.\nlook winter: 1 unique, 36 B base, 64 B with mipmaps, 0 unknown.\n  winter/tile / tile.png: 1 \u00d7 9, 36 B base, 64 B with mipmaps, 74 B encoded.\n    At 1 \u00d7 4: 28 B with mipmaps, saving 36 B.\nproblems: 0",
+      "short": "placeholder: 0\nfinal: 6\nsize: 0.1 MB in all, the heaviest: castle-wall 0.1 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0",
+      "short-textures": "placeholder: 0\nfinal: 6\nsize on disk: 95.6 KiB in all, the heaviest: castle-wall 72.9 KiB, gate 22.0 KiB, flag 552 B\nGPU texture estimate (RGBA8). Each group assumes all its known images are loaded together, sharing identical encoded bytes.\nUnknown images are excluded. Actual usage depends on import settings, GPU compression, sharing and streaming.\nshared slots: 4 unique, 27.0 MiB base, 36.0 MiB with mipmaps, 1 unknown.\n  castle-wall / color.jpg (color): 2048 \u00d7 2048, 16.0 MiB base, 21.3 MiB with mipmaps, 64.6 KiB encoded.\n    At 1024 \u00d7 1024: 5.3 MiB with mipmaps, saving 16.0 MiB.\n  castle-wall / normal.png (normal): 2048 \u00d7 1024, 8.0 MiB base, 10.7 MiB with mipmaps, 8.3 KiB encoded.\n    At 1024 \u00d7 512: 2.7 MiB with mipmaps, saving 8.0 MiB.\n  gate / gate.glb image 0 Stone (baseColor, emissive): 1024 \u00d7 512, 2.0 MiB base, 2.7 MiB with mipmaps, 2.6 KiB encoded.\n    At 512 \u00d7 256: 682.7 KiB with mipmaps, saving 2.0 MiB.\n    Possible duplicates: 1 (counted once).\nlook summer: 1 unique, 84 B base, 100 B with mipmaps, 0 unknown.\n  summer/tile / tile.png: 7 \u00d7 3, 84 B base, 100 B with mipmaps, 76 B encoded.\n    At 3 \u00d7 1: 16 B with mipmaps, saving 84 B.\nlook winter: 1 unique, 36 B base, 64 B with mipmaps, 0 unknown.\n  winter/tile / tile.png: 1 \u00d7 9, 36 B base, 64 B with mipmaps, 74 B encoded.\n    At 1 \u00d7 4: 28 B with mipmaps, saving 36 B.\nproblems: 0"
+    },
+    "before": {
+      "ASSET_CREDITS.md": "4412fd599f335c1d7838a2ae70ca717a33cd9d3b925d5f0a16427d9990a6bc9a",
+      "game-assets.json": "8ed916fa0b037c2e0ee47afaaf523a01ad539a3819a68124afeb457a46604983",
+      "public/assets/asset-paths.json": "a83d5698ffb875eaea71f1332a31d153032e3873fb535d1766bb4163ed606859",
+      "public/assets/models/gate.glb": "37a94b9ccfd168dd9d369841a6d25d8c89dab82f2f3ae37411d7ca036d11cd7e",
+      "public/assets/models/gate.lod1.glb": "b5f8c33614c3c141b897b10c20cc6fef2711a1f7189eba33480a343d532c0d15",
+      "public/assets/options/summer/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/summer/textures/tile.png": "39f240b23dc6cd010e52311cb7684debebba27c08c4fb627296a93274ef5057e",
+      "public/assets/options/winter/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/winter/textures/tile.png": "f37b454a4237c41bad186d7cf5432c6a4b608ea4acf8a607d09fc2a86c14d058",
+      "public/assets/sprites/broken.png": "d09d25f7ff8034421b2d9152fa4cdaddb979a477fbba39b684327b7f0f090787",
+      "public/assets/sprites/flag.webp": "483f1fb856faa31274123958aeced16771599f85095b9fa5bf24746d52d4a5f9",
+      "public/assets/textures/castle-wall/color.jpg": "9520ef82bd00cd1fbcf873742561e7c2cee444a8c00f7004032ac531d3b9c2c7",
+      "public/assets/textures/castle-wall/normal.png": "1daccf03a20a654bc706ad00f0d95a71ce217402d11edba341b7a10d34851819"
+    },
+    "after": {
+      "ASSET_CREDITS.md": "4412fd599f335c1d7838a2ae70ca717a33cd9d3b925d5f0a16427d9990a6bc9a",
+      "game-assets.json": "8ed916fa0b037c2e0ee47afaaf523a01ad539a3819a68124afeb457a46604983",
+      "public/assets/asset-paths.json": "a83d5698ffb875eaea71f1332a31d153032e3873fb535d1766bb4163ed606859",
+      "public/assets/models/gate.glb": "37a94b9ccfd168dd9d369841a6d25d8c89dab82f2f3ae37411d7ca036d11cd7e",
+      "public/assets/models/gate.lod1.glb": "b5f8c33614c3c141b897b10c20cc6fef2711a1f7189eba33480a343d532c0d15",
+      "public/assets/options/summer/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/summer/textures/tile.png": "39f240b23dc6cd010e52311cb7684debebba27c08c4fb627296a93274ef5057e",
+      "public/assets/options/winter/asset-paths.json": "54a3b7f74664edc2ef4f06b4d9e4615b97c9437feb33480e599c9b0e308c2cc4",
+      "public/assets/options/winter/textures/tile.png": "f37b454a4237c41bad186d7cf5432c6a4b608ea4acf8a607d09fc2a86c14d058",
+      "public/assets/sprites/broken.png": "d09d25f7ff8034421b2d9152fa4cdaddb979a477fbba39b684327b7f0f090787",
+      "public/assets/sprites/flag.webp": "483f1fb856faa31274123958aeced16771599f85095b9fa5bf24746d52d4a5f9",
+      "public/assets/textures/castle-wall/color.jpg": "9520ef82bd00cd1fbcf873742561e7c2cee444a8c00f7004032ac531d3b9c2c7",
+      "public/assets/textures/castle-wall/normal.png": "1daccf03a20a654bc706ad00f0d95a71ce217402d11edba341b7a10d34851819"
+    },
+    "upstream": {
+      "default": "placeholder: 0\nfinal: 6\n  4 slots by Fixture, CC0:\n    broken (broken), castle-wall (castle-wall), flag (flag), gate (gate)\n  summer/tile: summer/tile by Fixture, CC0\n  winter/tile: winter/tile by Fixture, CC0\nsize: 0.1 MB in all, the heaviest: castle-wall 0.1 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0",
+      "short": "placeholder: 0\nfinal: 6\nsize: 0.1 MB in all, the heaviest: castle-wall 0.1 MB, gate 0.0 MB, flag 0.0 MB\nproblems: 0"
+    },
+    "file_sizes": {
+      "ASSET_CREDITS.md": 570,
+      "game-assets.json": 3215,
+      "public/assets/asset-paths.json": 254,
+      "public/assets/models/gate.glb": 15312,
+      "public/assets/models/gate.lod1.glb": 7172,
+      "public/assets/options/summer/asset-paths.json": 40,
+      "public/assets/options/summer/textures/tile.png": 76,
+      "public/assets/options/winter/asset-paths.json": 40,
+      "public/assets/options/winter/textures/tile.png": 74,
+      "public/assets/sprites/broken.png": 17,
+      "public/assets/sprites/flag.webp": 552,
+      "public/assets/textures/castle-wall/color.jpg": 66165,
+      "public/assets/textures/castle-wall/normal.png": 8535
+    }
+  }
+}

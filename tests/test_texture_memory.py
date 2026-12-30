@@ -127,3 +127,23 @@ def test_same_dimensions_do_not_imply_same_texture(tmp_path):
     text = server.asset_audit(root, textures=True)
     assert "first.jpg: unknown" in text and "second.png: 32 × 32" in text
     assert "changed since it was placed: first.jpg" in text
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_decode_limit_checked_before_loading_pixels(tmp_path, monkeypatch, short):
+    from PIL import PngImagePlugin
+
+    root = game(tmp_path, {"wall": {"large.png": picture(5, 4), "ok.png": picture(8, 2)}})
+    monkeypatch.setattr(texture_memory, "_MAX_DECODE_PIXELS", 16)
+    load = PngImagePlugin.PngImageFile.load
+
+    def bounded(image, *args, **kwargs):
+        assert image.size == (8, 2)
+        return load(image, *args, **kwargs)
+
+    monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", bounded)
+    text = server.asset_audit(root, short=short, textures=True)
+    assert "1 unique, 64 B base" in text and "1 unknown" in text
+    assert "ok.png: 8 × 2" in text
+    if not short:
+        assert "large.png: unknown (5 × 4 exceeds the decode limit)" in text

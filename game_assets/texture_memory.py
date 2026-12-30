@@ -11,6 +11,10 @@ from PIL import Image
 from . import AssetError, glb, project, unity
 
 
+# Allow a 4K square texture (64 MiB of RGBA pixels) per decode.
+_MAX_DECODE_PIXELS = 4096 * 4096
+
+
 def _half(width, height):
     return max(1, width // 2), max(1, height // 2)
 
@@ -117,21 +121,28 @@ def _images(path, slot):
         yield name, None
 
 
+def _unknown(name, reason="missing, unreadable or unsupported"):
+    return f"{name}: unknown ({reason})"
+
+
 def _add(images, unknown, name, content):
     if not content:
-        unknown.append(name)
+        unknown.append(_unknown(name))
         return
     key = hashlib.sha256(content).digest()
     if key not in images:
         try:
             with Image.open(io.BytesIO(content), formats=("PNG", "JPEG", "WEBP")) as im:
+                if im.width * im.height > _MAX_DECODE_PIXELS:
+                    unknown.append(_unknown(name, f"{im.width} × {im.height} exceeds the decode limit"))
+                    return
                 if getattr(im, "is_animated", False):
                     raise ValueError
                 # A truncated JPEG can have a perfectly readable size.
                 im.load()
                 images[key] = _Image(*im.size, len(content))
         except (OSError, EOFError, ValueError, KeyError, SyntaxError, Image.DecompressionBombError):
-            unknown.append(name)
+            unknown.append(_unknown(name))
             return
     images[key].names.append(name)
 
@@ -150,7 +161,7 @@ def report(root, data, short=False):
                 for name, content in _images(path, slot):
                     _add(images, unknown, name, content)
             except (AssetError, OSError, AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError, struct.error):
-                unknown.append(f"{slot} / {path.name}")
+                unknown.append(_unknown(f"{slot} / {path.name}"))
         if not images and not unknown:
             continue
         ranked = sorted(images.values(), key=lambda image: -image.full)
@@ -160,7 +171,7 @@ def report(root, data, short=False):
         for image in ranked[:3] if short else ranked:
             out.extend(image.lines(short))
         if not short:
-            out.extend(f"  {name}: unknown (missing, unreadable or unsupported)" for name in unknown)
+            out.extend(f"  {line}" for line in unknown)
     if not out:
         return ["GPU texture estimate: no placed images found."]
     return ["GPU texture estimate (RGBA8). Each group assumes all its known images are loaded together, sharing identical encoded bytes.",

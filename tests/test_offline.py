@@ -8084,6 +8084,39 @@ def test_scene_budget_alternatives(game, library, editor, monkeypatch):
     assert "hill LOD 1, hill LOD 2" in text and "LOD 2 on" not in text and "joined atlas" in text
 
 
+def test_scene_budget_keeps_hand_edits_out_of_copy_suggestions(game, library, editor, monkeypatch):
+    gate = glb.rebuilt(*_separate_meshes(_mapped_model()))
+    library("a", {"LICENSE": "CC0", "gate.glb": gate})
+    [base], *_ = project.place(game, "library:a:gate", "gate")
+    server.asset_atlas(str(game), "gate", join_meshes=True)
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(1), 4, 2))
+    one_lod(game, "gate")
+    editor.says = lambda question: {"scene": "Room", "space": "3D", "count": 2, "things": [], "slots": {"gate": 2}}
+    before = server.scene_look(str(game), budget=True)[0]
+    assert "joined atlas" in before
+    edited = boxes_glb(((0, 0, 0), (1, 1, 1)), copies=4)
+    (game / base).write_bytes(edited)
+    text = server.scene_look(str(game), budget=True)[0]
+    assert "8 / 600" in text and "96 / 2,000,000" in text and "save up to 4 draws" in text
+    assert "original changed" in text and "joined atlas" not in text and "LOD 1 on" not in text
+    assert (game / base).read_bytes() == edited
+
+
+def test_scene_budget_preserves_lod_quality(game, lod_model, editor, monkeypatch):
+    project.place(game, lod_model[0], "hill")
+    monkeypatch.setattr(lod, "simplify", lambda data, ratio: (_lod_grid(4), 128, 32) if ratio == 0.5 else (_lod_grid(2), 128, 8))
+    monkeypatch.setattr(lod_quality, "check", lambda data, candidates: [lod_quality.Check("checked", ""), lod_quality.Check("flagged", "silhouette changed")])
+    server.asset_lod(str(game), "hill", ratios=[0.5, 0.25], quality_check=True)
+    server.project_style(str(game), triangle_budget=200)
+    editor.says = lambda question: {"scene": "Room", "space": "3D", "count": 3, "things": [], "slots": {"hill": 3}}
+    text = server.scene_look(str(game), budget=True)[0]
+    checked = next(line for line in text.splitlines() if "LOD 1 on" in line)
+    flagged = next(line for line in text.splitlines() if "LOD 2 on" in line)
+    assert "checked" in checked and "switch 2 of 3" in checked
+    assert "flagged" in flagged and "review" in flagged and "switch" not in flagged
+    assert "360 triangles" in flagged and "2 of 3" in flagged
+
+
 def test_scene_budget_skips_animated_props_and_unused_nodes(game, library, editor):
     grid = _lod_grid(nodes=[{"mesh": 0}, {"mesh": 0}], animations=[{"channels": [], "samplers": []}])
     library("a", {"LICENSE": "CC0", "moving.glb": grid})

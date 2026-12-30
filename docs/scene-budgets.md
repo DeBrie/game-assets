@@ -51,7 +51,11 @@ the same work.
   triangles in the file. The maximum saving assumes every copy switches. For
   example, if the scene is 150 triangles over and a level saves 96 per copy,
   at least two copies must switch. Check how many are far enough away.
+  If you ran a visual check, the report shows its saved result. Inspect a
+  flagged level before using it, even when it offers the largest saving.
 
-Missing, edited or unreadable alternatives are skipped. The editor may already
+If the original has changed since placement, the report counts the current
+model and skips its generated copies because they may lack those edits.
+Missing, edited or unreadable alternatives are also skipped. The editor may already
 be batching or using an atlas or LOD. Visibility and shadow passes also affect
 the runtime cost. Check the engine profiler before changing the art.

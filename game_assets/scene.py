@@ -124,7 +124,7 @@ def _static(doc):
     return all(not p.get("targets") and p.get("mode", 4) == 4 for m in doc["meshes"] for p in m["primitives"])
 
 
-def _cost(root, entry, copy=None):
+def _cost(root, entry, copy=None, *, budget=False):
     """Count the original or one verified alternative. Only suggest instancing for static GLBs."""
     try:
         if copy is not None:
@@ -132,15 +132,18 @@ def _cost(root, entry, copy=None):
         else:
             rel = next(f for f in games.original_files(entry) if f.lower().endswith((".glb", ".fbx")))
         data = games.inside(root, rel).read_bytes()
-        if copy is not None and hashlib.sha256(data).hexdigest() != entry["files"][rel]:
+        # Hash the bytes already in memory, only when comparing generated files.
+        verify = copy is not None or (budget and ("atlas" in entry or "lod" in entry))
+        changed = verify and hashlib.sha256(data).hexdigest() != entry["files"].get(rel)
+        if copy is not None and changed:
             return None
         if rel.lower().endswith(".fbx"):
             draws, triangles = fbx.cost(data)
-            return (draws, triangles, False) if draws else None
+            return (draws, triangles, False, changed) if draws else None
         doc = glb.document(data)
         draws, triangles = glb.scene_cost(doc)
         if draws:
-            return draws, triangles, not entry.get("animation") and _static(doc)
+            return draws, triangles, not entry.get("animation") and _static(doc), changed
     except (AssetError, OSError, StopIteration, KeyError, TypeError, IndexError, AttributeError, ValueError, RecursionError, struct.error):
         pass  # A damaged model must not hide the rest of the scene.
     return None
@@ -155,20 +158,23 @@ def _margin(total, limit, partial):
 
 
 def _budget(root, assets, cost, limits, missing):
-    draws = sum(n * d for n, d, _, _ in cost.values())
-    triangles = sum(n * t for n, _, t, _ in cost.values())
+    draws = sum(n * d for n, d, *_ in cost.values())
+    triangles = sum(n * t for n, _, t, *_ in cost.values())
     out = ["Scene budget estimate per pass for identified models, using originals with all copies in view."]
     if missing:
         out.append("Partial count: " + ". ".join(missing) + ".")
     out.extend(f"  {name}: {total:,} / {limit:,} ({_margin(total, limit, missing)})"
                for name, total, limit in zip(("Draws", "Triangles"), (draws, triangles), limits))
     batches, levels, skipped = [], [], []
-    for slot, (n, parts, tris, static) in sorted(cost.items()):
+    for slot, (n, parts, tris, static, changed) in sorted(cost.items()):
         entry = assets[slot]
         part = "part" if parts == 1 else "parts"
         out.append(f"  {slot} · {n:,} × {parts:,} {part} · {n * parts:,} draws · {n * tris:,} triangles")
         if static and n > 1:
             batches.append(((n - 1) * parts, f"{slot} · instance {n:,} compatible static copies together (same triangles)"))
+        if changed:
+            out.append(f"    {slot}: original changed since placement. Skipped its generated copies.")
+            continue
         if atlas := entry.get("atlas"):
             if not (other := _cost(root, entry, atlas)):
                 skipped.append(f"{slot} atlas")
@@ -180,9 +186,19 @@ def _budget(root, assets, cost, limits, missing):
                 skipped.append(f"{slot} LOD {i}")
             elif (each := tris - other[1]) > 0:
                 label = f"{slot} · LOD {i} on {n:,} ({tris:,} → {other[1]:,} triangles each)"
+                quality = level.get("quality")
+                if quality:
+                    label += f", quality {quality}"
+                if quality == "flagged":
+                    label += " (review before use)"
                 if not missing and triangles > limits[1]:
                     needed = (triangles - limits[1] + each - 1) // each
-                    label += f", switch {needed} of {n} to meet the limit" if needed <= n else ", all copies still exceed the limit"
+                    if needed > n:
+                        label += ", all copies still exceed the limit"
+                    elif quality == "flagged":
+                        label += f", {needed} of {n} would meet the limit if approved"
+                    else:
+                        label += f", switch {needed} of {n} to meet the limit"
                 levels.append((n * each, label))
     if skipped:
         out.append("Skipped missing, changed or unreadable copies: " + ", ".join(skipped) + ".")
@@ -214,7 +230,7 @@ def heavy(root, said, *, budget=False, filtered=False):
         entry = assets.get(slot)
         if entry and entry.get("kind", "model") != "model":
             continue
-        if entry and (each := _cost(root, entry)):
+        if entry and (each := _cost(root, entry, budget=budget)):
             cost[slot] = (times, *each)
         else:
             missing.append(f"{slot} × {times:,} missing or unreadable")

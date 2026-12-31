@@ -3175,6 +3175,49 @@ def test_every_tool_input_is_described_and_every_tool_says_what_it_changes():
         assert hints[name].destructive_hint and not hints[name].open_world_hint
 
 
+def test_the_audit_lists_what_was_made_with_ai(tmp_path):
+    server.project_style(str(tmp_path), look="lowpoly", view="3d", engine="web")
+    data = project.load(tmp_path)
+    slot = {"status": "placeholder", "kind": "model", "title": "Thing", "author": "Ann", "license": "CC0-1.0", "source": "https://example.com", "files": {}}
+    data["assets"] = {"rock": dict(slot)}
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    assert "made with AI" not in server.asset_audit(str(tmp_path))
+    data["assets"] |= {"stove": slot | {"made": "AI"}, "fridge": slot | {"made": "AI", "status": "final"}, "spark": slot | {"made": "AI-written code"}, "tree": slot | {"made": ""}}
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    said = server.asset_audit(str(tmp_path))
+    assert "made with AI, as their makers say: 3. Stores like Steam ask for this.\n  by AI: stove, fridge\n  by AI-written code: spark\n" in said
+    assert "made with AI" not in server.asset_audit(str(tmp_path), short=True)
+    # animations fitted to a character nobody made with AI, and files made from AI-made art
+    data["assets"] = {"hero": slot | {"moves": slot | {"made": "AI", "clips": ["Walk"]}}, "stove": slot | {"made": "AI"}}
+    old = {k: slot[k] for k in ("title", "author", "license", "source")} | {"slot": "stove"}  # as 0.93 kept it
+    data["made_from"] = {"art/icon.png": "stove", "art/old.png": old, "art/rock.png": old | {"source": "https://example.com/rock"},
+                         "art/hero.png": "hero", "art/hero.obj": "hero", "art/hero2.dae": "hero"}
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    assert "made with AI, as their makers say: 5. Stores like Steam ask for this.\n  by AI: hero (its animations), stove, art/icon.png, art/old.png, art/hero2.dae (its animations)\n" in server.asset_audit(str(tmp_path))
+    # a record someone broke by hand is reported, it doesn't stop the audit
+    del data["assets"]["stove"]["source"]
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    assert "problems: 0" not in server.asset_audit(str(tmp_path))
+    assert "Steam" not in server.INSTRUCTIONS  # named there, it made agents leave out the art that fitted best
+
+
+def test_the_guide_and_every_tool_text_reach_the_agent_whole():
+    # Claude Code cuts the guide off at 4,096 characters, older versions at 2,048, and a tool's text at the same lengths (#321).
+    import asyncio
+    guide = server.mcp.instructions
+    assert guide == server.INSTRUCTIONS and len(guide) <= 4096, len(guide)
+    first = guide[:2048]
+    for rule in ("Don't choose for the user", "that really differ", "It is fine to use when it fits best", "Always tell the user which pieces are AI-made", "Never copy art into a game around this tool", "never call a license CC0 without proof",
+                 "Never ask for an API key in the chat", "Don't fetch from kenney.nl or opengameart.org", "1. project_style", "2. asset_search"):
+        assert rule in first, rule
+    tools = {t.name: t.description for t in asyncio.run(server.mcp.list_tools())}
+    assert not {name: len(text) for name, text in tools.items() if len(text) > 2048}
+    # What the guide doesn't explain itself, it sends the agent to: those tools must exist and say it.
+    for name in ("style_option", "asset_choices", "asset_label", "asset_sources", "asset_lod", "asset_atlas", "scene_look", "scene_add", "scene_change", "user_tastes"):
+        assert name in guide and name in tools
+    assert "asset-paths.json" in tools["style_option"] and "visible switch" in tools["style_option"] and ".lod1" in tools["asset_lod"]
+
+
 def test_a_deprecated_tool_goes_away_in_time():
     # Each says when, and from that version on this fails until it is taken out: a version with a leftover can't be released.
     root = Path(__file__).parent.parent

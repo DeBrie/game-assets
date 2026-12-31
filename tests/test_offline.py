@@ -8036,6 +8036,24 @@ def test_scene_budget_defaults_and_independent_resets(game, library, editor):
         server.project_style(root, draw_budget=-1)
 
 
+def test_scene_budget_bounds_for_untracked_objects(game, library, editor):
+    library("a", {"LICENSE": "CC0", "cup.glb": _lod_grid()})
+    project.place(game, "library:a:cup", "cup")
+    rows = [{"name": name, "what": name, "at": [0, 0, 0]} for name in ("Camera", "Light", "Ground")]
+    editor.says = lambda question: {"scene": "Room", "space": "3D", "count": 29, "things": rows, "slots": {"cup": 26}}
+
+    def look():
+        return server.scene_look(str(game), budget=True, picture=False)[0]
+
+    text = look()
+    assert "3 things not counted" in text and "without a slot" in text
+    assert "26 / 600 (at most 574 to spare)" in text and "3,328 / 2,000,000 (at most 1,996,672 to spare)" in text
+    assert "save up to 25 draws → 1 (at most 599 to spare)" in text
+    server.project_style(str(game), draw_budget=26, triangle_budget=3000)
+    text = look()
+    assert "at most 0 to spare" in text and "at least 328 over" in text
+
+
 def test_scene_budget_partial_counts(game, library, editor):
     library("a", {"LICENSE": "CC0", "cup.glb": _lod_grid()})
     [path], *_ = project.place(game, "library:a:cup", "cup")
@@ -8047,14 +8065,16 @@ def test_scene_budget_partial_counts(game, library, editor):
         return server.scene_look(str(game), find=find, budget=True)[0]
 
     assert "1 / 600 (599 to spare)" in look()
-    assert "filtered by find" in look("cup") and "to spare" not in look("cup")
+    assert "filtered by find" in look("cup") and "at most 599 to spare" in look("cup")
     answer["count"] = 20
-    assert "only the displayed rows" in look() and "headroom unknown" in look()
+    text = look()
+    assert "only the displayed rows" in text and "19 things not counted" in text and "at most 599 to spare" in text
     answer["slots"] = {"cup": 19, "lost": 1}
     text = look()
-    assert "19 / 600" in text and "lost × 1 missing or unreadable" in text and "to spare" not in text
+    assert "19 / 600" in text and "lost × 1 missing or unreadable" in text and "1 thing not counted" in text and "at most 581 to spare" in text
     (game / path).write_bytes(b"broken")
-    assert "cup × 19 missing or unreadable" in look() and "to spare" not in look()
+    text = look()
+    assert "cup × 19 missing or unreadable" in text and "20 things not counted" in text and "at most 600 to spare" in text
 
 
 def test_scene_budget_alternatives(game, library, editor, monkeypatch):

@@ -153,7 +153,7 @@ def _margin(total, limit, partial):
     if total > limit:
         return ("at least " if partial else "") + f"{total - limit:,} over"
     if partial:
-        return "headroom unknown"
+        return f"at most {limit - total:,} to spare"
     return f"{limit - total:,} to spare" if total < limit else "at the limit"
 
 
@@ -234,6 +234,10 @@ def heavy(root, said, *, budget=False, filtered=False):
             cost[slot] = (times, *each)
         else:
             missing.append(f"{slot} × {times:,} missing or unreadable")
+    # The panel counts every matching object, even when it only displays the first few.
+    if (omitted := said["count"] - sum(c[0] for c in cost.values())) > 0:
+        noun = "thing" if omitted == 1 else "things"
+        missing.insert(0, f"{omitted:,} {noun} not counted")
     if budget:
         return _budget(root, assets, cost, limits, missing)
     out = []

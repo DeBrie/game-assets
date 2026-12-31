@@ -36,9 +36,16 @@ areas can be skipped. Each extra batch adds another 40 draws when in view.
 
 The report starts with the original models for the slots the editor identified,
 all visible in one pass. It uses slot counts even beyond the displayed rows.
-A name filter, truncated results from an older panel, untracked objects or
-unreadable models give a partial count. In that case the report withholds
-headroom and the number of switches needed for the whole scene.
+A partial report says how many objects in the editor’s result were left out.
+For example, if 26 draws are identified and a camera, light and ground plane
+have no slot, the report shows “3 things not counted” and “at most 574 to spare”
+against a 600-draw budget. Uncounted objects could use some or all of that margin.
+If the known draws already exceed the limit by 20, it reports “at least 20 over”.
+
+The same bounds apply to triangles and proposed changes. Older panels may
+truncate their results. With `find`, the editor reports only matching objects,
+so the omitted count excludes objects outside the filter. Partial reports
+avoid claiming how many LOD switches would bring the whole scene under budget.
 
 Each alternative starts from the same totals. Compare the savings within each
 metric, largest first. Adding two options for the same copies can double count

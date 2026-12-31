@@ -2997,8 +2997,32 @@ def test_a_repo_that_states_its_models_sizes(monkeypatch):
     seen = []
     monkeypatch.setattr(source, "_read", lambda p, path: seen.append(p["root"] + path) or b"picture")
     assert source.thumb(lemon) == b"picture" and seen == ["previews/lemon-tree.webp"]
-    others = [a for a in source.search("bench", "model") if "horrd" not in a.id]
+    others = [a for a in source.search("bench", "model") if "horrd" not in a.id and "hoa-git" not in a.id]
     assert others and all(a.triangles == 0 and a.metres == () and a.detail == "" for a in others)
+
+
+def test_hoakit_says_what_its_catalog_measured():
+    source, home = sources.SOURCES["github"], "github/hoa-git/cc0-game-assets/"
+    packs = {p["id"].removeprefix(home): source.in_pack(p["id"]) for p in source.packs if p["id"].startswith(home)}
+    assert len(packs) == 16 and all(a.author == "HoaKit" and a.made == "AI-written code" for found in packs.values() for a in found)
+    one = {a.id.removeprefix(home): a for found in packs.values() for a in found}
+    assert not [i for i in one if i.endswith((".gif", ".jpg", ".fnt", "HoaKitPixel.png"))]  # pictures of the art and a second copy of the font
+    bed = one["psx-horror-props:hospital_bed"]
+    assert bed.metres == (0.95, 1.066, 2.087) and bed.triangles == 412  # its catalog has z up, the file has y up
+    calm = one["psx-horror-sounds:ambience/amb_hospital_calm.ogg"]
+    assert calm.detail == "20 s, loops" and server._short([calm], {})[0].endswith(" | 20 s")
+    boom = one["pixel-vfx:explosions/explosion_large.png"]
+    assert boom.narrow == "effect" and boom.detail == "12 frames of 64x64px at 12 a second, plays once"
+    assert one["psx-horror-monsters:patient"].detail == "clips: idle, walk, attack, scream, hit, death"
+    assert one["parallax-backgrounds:pine_valley_day/2_clouds.png"].detail == "layer clouds, moves at 0.08 of the camera's speed"
+    assert one["pixel-ui:font/HoaKitPixel.ttf"].kind == "font"
+    best = max(source.search("fireball rolls into dark smoke", "effect"), key=lambda a: a.score)
+    assert best.id == boom.id  # found by what the catalog says it shows
+
+
+def test_a_list_can_call_its_pieces_parts():
+    atlas = {"kit.png": b"", "kit.json": json.dumps({"image": "kit.png", "parts": {"dot": {"x": 101, "y": 4, "w": 8, "h": 8, "slice": None}, "pill": {"x": 88, "y": 4, "w": 12, "h": 9}}}).encode()}
+    assert sheets.by_list(atlas, (128, 32)) == ("box 101,4,8,8 88,4,12,9", ["dot", "pill"], 0)
 
 
 def test_an_animation_with_a_file_for_each_frame_is_one_result(monkeypatch):
@@ -3149,6 +3173,49 @@ def test_every_tool_input_is_described_and_every_tool_says_what_it_changes():
     assert hints["asset_label"].open_world_hint and hints["asset_sources"].open_world_hint and not hints["asset_audit"].open_world_hint
     for name in ("asset_lod", "asset_atlas"):
         assert hints[name].destructive_hint and not hints[name].open_world_hint
+
+
+def test_the_audit_lists_what_was_made_with_ai(tmp_path):
+    server.project_style(str(tmp_path), look="lowpoly", view="3d", engine="web")
+    data = project.load(tmp_path)
+    slot = {"status": "placeholder", "kind": "model", "title": "Thing", "author": "Ann", "license": "CC0-1.0", "source": "https://example.com", "files": {}}
+    data["assets"] = {"rock": dict(slot)}
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    assert "made with AI" not in server.asset_audit(str(tmp_path))
+    data["assets"] |= {"stove": slot | {"made": "AI"}, "fridge": slot | {"made": "AI", "status": "final"}, "spark": slot | {"made": "AI-written code"}, "tree": slot | {"made": ""}}
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    said = server.asset_audit(str(tmp_path))
+    assert "made with AI, as their makers say: 3. Stores like Steam ask for this.\n  by AI: stove, fridge\n  by AI-written code: spark\n" in said
+    assert "made with AI" not in server.asset_audit(str(tmp_path), short=True)
+    # animations fitted to a character nobody made with AI, and files made from AI-made art
+    data["assets"] = {"hero": slot | {"moves": slot | {"made": "AI", "clips": ["Walk"]}}, "stove": slot | {"made": "AI"}}
+    old = {k: slot[k] for k in ("title", "author", "license", "source")} | {"slot": "stove"}  # as 0.93 kept it
+    data["made_from"] = {"art/icon.png": "stove", "art/old.png": old, "art/rock.png": old | {"source": "https://example.com/rock"},
+                         "art/hero.png": "hero", "art/hero.obj": "hero", "art/hero2.dae": "hero"}
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    assert "made with AI, as their makers say: 5. Stores like Steam ask for this.\n  by AI: hero (its animations), stove, art/icon.png, art/old.png, art/hero2.dae (its animations)\n" in server.asset_audit(str(tmp_path))
+    # a record someone broke by hand is reported, it doesn't stop the audit
+    del data["assets"]["stove"]["source"]
+    (tmp_path / project.MANIFEST).write_text(json.dumps(data))
+    assert "problems: 0" not in server.asset_audit(str(tmp_path))
+    assert "Steam" not in server.INSTRUCTIONS  # named there, it made agents leave out the art that fitted best
+
+
+def test_the_guide_and_every_tool_text_reach_the_agent_whole():
+    # Claude Code cuts the guide off at 4,096 characters, older versions at 2,048, and a tool's text at the same lengths (#321).
+    import asyncio
+    guide = server.mcp.instructions
+    assert guide == server.INSTRUCTIONS and len(guide) <= 4096, len(guide)
+    first = guide[:2048]
+    for rule in ("Don't choose for the user", "that really differ", "It is fine to use when it fits best", "Always tell the user which pieces are AI-made", "Never copy art into a game around this tool", "never call a license CC0 without proof",
+                 "Never ask for an API key in the chat", "Don't fetch from kenney.nl or opengameart.org", "1. project_style", "2. asset_search"):
+        assert rule in first, rule
+    tools = {t.name: t.description for t in asyncio.run(server.mcp.list_tools())}
+    assert not {name: len(text) for name, text in tools.items() if len(text) > 2048}
+    # What the guide doesn't explain itself, it sends the agent to: those tools must exist and say it.
+    for name in ("style_option", "asset_choices", "asset_label", "asset_sources", "asset_lod", "asset_atlas", "scene_look", "scene_add", "scene_change", "user_tastes"):
+        assert name in guide and name in tools
+    assert "asset-paths.json" in tools["style_option"] and "visible switch" in tools["style_option"] and ".lod1" in tools["asset_lod"]
 
 
 def test_a_deprecated_tool_goes_away_in_time():
@@ -7260,7 +7327,7 @@ def test_packs_are_found_by_what_the_repo_says_about_a_file():
     assert all(f'its maker wrote: "{a.about[:40]}' in a.detail for a in sources.SOURCES["texturecan"].search("wood", "") if a.about)
     assert github.search("thatched cottage", "")[0].id and max(github.search("thatched cottage", ""), key=lambda a: a.score).title.startswith("01-00-thatched-cottage")
     for p in github._bundled:
-        for told in ("words", "about"):
+        for told in ("words", "about", "facts"):
             assert set(p.get(told, {})) <= set(github.index(p)) and not any(sources.reads_like_orders(said) for said in p.get(told, {}).values()), p["id"]
     robot = sources.SOURCES["quaternius3d"].get("animatedrobot__Robot")
     assert robot.detail.startswith("animated: Dance, ") and robot.detail.endswith(", rigged")

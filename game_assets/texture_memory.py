@@ -40,6 +40,7 @@ class _Image:
     width: int
     height: int
     encoded: int
+    header_only: bool
     names: list[str] = field(default_factory=list)
 
     @property
@@ -53,7 +54,8 @@ class _Image:
     def lines(self, short):
         w, h = _half(self.width, self.height)
         smaller = mip_bytes(w, h)
-        yield f"  {self.names[0]}: {self.width} × {self.height}, {size(self.base)} base, {size(self.full)} with mipmaps, {size(self.encoded)} encoded."
+        note = " Estimate from header only (file not fully checked)." if self.header_only else ""
+        yield f"  {self.names[0]}: {self.width} × {self.height}, {size(self.base)} base, {size(self.full)} with mipmaps, {size(self.encoded)} encoded.{note}"
         if self.full > smaller:
             yield f"    At {w} × {h}: {size(smaller)} with mipmaps, saving {size(self.full - smaller)}."
         if short and len(self.names) > 1:
@@ -121,8 +123,8 @@ def _images(path, slot):
         yield name, None
 
 
-def _unknown(name, reason="missing, unreadable or unsupported"):
-    return f"{name}: unknown ({reason})"
+def _unknown(name):
+    return f"{name}: unknown (missing, unreadable or unsupported)"
 
 
 def _add(images, unknown, name, content):
@@ -133,14 +135,13 @@ def _add(images, unknown, name, content):
     if key not in images:
         try:
             with Image.open(io.BytesIO(content), formats=("PNG", "JPEG", "WEBP")) as im:
-                if im.width * im.height > _MAX_DECODE_PIXELS:
-                    unknown.append(_unknown(name, f"{im.width} × {im.height} exceeds the decode limit"))
-                    return
                 if getattr(im, "is_animated", False):
                     raise ValueError
-                # A truncated JPEG can have a perfectly readable size.
-                im.load()
-                images[key] = _Image(*im.size, len(content))
+                header_only = im.width * im.height > _MAX_DECODE_PIXELS
+                if not header_only:
+                    # A truncated JPEG can have a perfectly readable size.
+                    im.load()
+                images[key] = _Image(*im.size, len(content), header_only)
         except (OSError, EOFError, ValueError, KeyError, SyntaxError, Image.DecompressionBombError):
             unknown.append(_unknown(name))
             return

@@ -143,7 +143,26 @@ def test_decode_limit_checked_before_loading_pixels(tmp_path, monkeypatch, short
 
     monkeypatch.setattr(PngImagePlugin.PngImageFile, "load", bounded)
     text = server.asset_audit(root, short=short, textures=True)
-    assert "1 unique, 64 B base" in text and "1 unknown" in text
-    assert "ok.png: 8 × 2" in text
-    if not short:
-        assert "large.png: unknown (5 × 4 exceeds the decode limit)" in text
+    assert "2 unique, 144 B base" in text and "0 unknown" in text
+    assert "ok.png: 8 × 2" in text and "large.png: 5 × 4" in text
+    assert text.count("file not fully checked") == 1
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_large_jpeg_header_in_totals_and_ranking(tmp_path, monkeypatch, short):
+    from PIL import JpegImagePlugin
+
+    # Advertise 8K in a tiny JPEG so the test itself never allocates an 8K image.
+    data = bytearray(picture(8, 8, "JPEG"))
+    start = data.index(b"\xff\xc0") + 5
+    data[start:start + 4] = struct.pack(">HH", 8192, 8192)
+    root = game(tmp_path, {"wall": {"a.png": picture(32, 32), "b.png": picture(16, 16), "c.png": picture(8, 8),
+                                    "wall.jpg": data, "z-copy.jpg": data}})
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "load", lambda image: pytest.fail("decoded the 8K JPEG"))
+    text = server.asset_audit(root, short=short, textures=True)
+    assert "4 unique, 256.0 MiB base, 341.3 MiB with mipmaps, 0 unknown" in text
+    assert text.index("wall.jpg: 8192 × 8192") < text.index("32 × 32")
+    assert "header only" in text and "file not fully checked" in text
+    assert "At 4096 × 4096: 85.3 MiB with mipmaps, saving 256.0 MiB" in text
+    assert "counted once" in text
+    assert ("c.png: 8 × 8" in text) == (not short)

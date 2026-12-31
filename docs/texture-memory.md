@@ -32,8 +32,10 @@ Check the wall up close in your game before choosing a smaller image.
   counted once per group. Different encodings of the same pixels count separately.
 - Shared slots and each alternative look have their own totals. Each assumes all the listed
   images in that group are loaded together. Unknown images are left out of the totals.
-  To limit memory use, the audit skips decoding images over 16,777,216 pixels (4096 × 4096)
-  and counts them as unknown, even in short mode. The full report lists their dimensions.
+  For still images over 16,777,216 pixels (4096 × 4096), the audit uses the dimensions
+  from the header and skips pixel decoding. Both reports include these estimates in
+  totals and rankings. “Header only” means the file was not fully checked for damage.
+  An 8192 × 8192 JPEG, for example, contributes 256.0 MiB base or 341.3 MiB with mipmaps.
   The audit never follows links inside a model to other files or sites.
 - Actual allocations depend on the engine, import settings, GPU format, alignment, streaming
   and which copies or mip levels are resident. An engine can allocate separate textures for
